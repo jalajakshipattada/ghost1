@@ -41,6 +41,17 @@ public class AdminController {
     private final JwtUtils jwtUtils;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ghostcommunity.backend.service.RallyMatchmakingService rallyMatchmakingService;
+
+    private void refreshRallyLeaderboard(Long collegeId) {
+        if (rallyMatchmakingService != null && collegeId != null) {
+            try {
+                rallyMatchmakingService.broadcastLeaderboard(collegeId);
+            } catch (Exception ignored) {}
+        }
+    }
+
     // Helper method to guarantee ONLY Admins can execute these actions
     private User checkAdminAccess() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
@@ -476,6 +487,8 @@ public class AdminController {
             return ResponseEntity.badRequest().body(Map.of("error", "Section(s) already exist in this college."));
         }
 
+        refreshRallyLeaderboard(college.getId());
+
         return ResponseEntity.ok(Map.of(
                 "message", "Section(s) " + String.join(", ", createdNames) + " added to " + college.getName(),
                 "created", createdNames,
@@ -535,6 +548,10 @@ public class AdminController {
         String msg = createdNames.isEmpty()
                 ? "Chip " + chip + " created! Tap '+ Add Section under " + chip + "' to add sections."
                 : "Chip " + chip + " created with section(s): " + String.join(", ", createdNames);
+
+        if (!createdNames.isEmpty()) {
+            refreshRallyLeaderboard(college.getId());
+        }
 
         return ResponseEntity.ok(Map.of(
                 "message", msg,
@@ -597,8 +614,10 @@ public class AdminController {
         checkAdminAccess();
         Section section = sectionRepository.findById(sectionId)
                 .orElseThrow(() -> new RuntimeException("Section not found"));
+        Long collegeId = section.getCollege() != null ? section.getCollege().getId() : null;
 
         deleteSingleSection(section);
+        refreshRallyLeaderboard(collegeId);
         return ResponseEntity.ok(Map.of("message", "Section " + section.getName() + " deleted successfully."));
     }
 

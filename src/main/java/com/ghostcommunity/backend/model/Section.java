@@ -55,6 +55,14 @@ public class Section {
     @Builder.Default
     private Integer campusLevel = 1;
 
+    @Column(name = "rally_points")
+    @Builder.Default
+    private Integer rallyPoints = 0;
+
+    @Column(name = "rally_wins")
+    @Builder.Default
+    private Integer rallyWins = 0;
+
     public int getMessageCount() {
         return messageCount == null ? 0 : messageCount;
     }
@@ -65,5 +73,13 @@ public class Section {
 
     public int getCampusLevel() {
         return campusLevel == null ? 1 : campusLevel;
+    }
+
+    public int getRallyPoints() {
+        return rallyPoints == null ? 0 : rallyPoints;
+    }
+
+    public int getRallyWins() {
+        return rallyWins == null ? 0 : rallyWins;
     }
 }

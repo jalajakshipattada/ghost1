@@ -68,12 +68,46 @@ public class RallyGameController {
 
     @PostMapping("/api/rally/join")
     public ResponseEntity<RoomState> restJoinRoom(@RequestBody JoinRequest request) {
+        try {
+            Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+            if (authentication != null && authentication.getPrincipal() instanceof UserDetailsImpl userDetails) {
+                User user = userRepository.findByIdWithSectionAndCollege(userDetails.getId()).orElse(null);
+                if (user != null) {
+                    if (user.getCollege() != null) {
+                        request.setCollegeId(user.getCollege().getId());
+                    }
+                    if (user.getPrimarySection() != null) {
+                        request.setBranch(user.getPrimarySection().getName());
+                    }
+                    if (user.getRealName() != null && !user.getRealName().isBlank() && !user.getRealName().equalsIgnoreCase("Student")) {
+                        request.setPlayerName(user.getRealName().trim());
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
         RoomState room = matchmakingService.joinOrCreateRoom(request);
         return ResponseEntity.ok(room);
     }
 
     @PostMapping("/api/rally/finish")
     public ResponseEntity<FinishEvent> restFinishRace(@RequestBody FinishEvent finishEvent) {
+        try {
+            Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+            if (authentication != null && authentication.getPrincipal() instanceof UserDetailsImpl userDetails) {
+                User user = userRepository.findByIdWithSectionAndCollege(userDetails.getId()).orElse(null);
+                if (user != null) {
+                    if (user.getCollege() != null) {
+                        finishEvent.setCollegeId(user.getCollege().getId());
+                    }
+                    if (user.getPrimarySection() != null) {
+                        finishEvent.setBranch(user.getPrimarySection().getName());
+                    }
+                    if (user.getRealName() != null && !user.getRealName().isBlank() && !user.getRealName().equalsIgnoreCase("Student")) {
+                        finishEvent.setPlayerName(user.getRealName().trim());
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
         FinishEvent result = matchmakingService.recordFinish(finishEvent);
         return ResponseEntity.ok(result);
     }

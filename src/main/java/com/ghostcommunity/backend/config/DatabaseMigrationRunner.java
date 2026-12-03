@@ -22,9 +22,13 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
             jdbcTemplate.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS war_points integer DEFAULT 100;");
             jdbcTemplate.execute("UPDATE users SET war_points = 100 WHERE war_points IS NULL;");
 
-            // 2. Sections message count
+            // 2. Sections message count and rally war points
             jdbcTemplate.execute("ALTER TABLE sections ADD COLUMN IF NOT EXISTS message_count integer DEFAULT 0;");
             jdbcTemplate.execute("UPDATE sections SET message_count = 0 WHERE message_count IS NULL;");
+            jdbcTemplate.execute("ALTER TABLE sections ADD COLUMN IF NOT EXISTS rally_points integer DEFAULT 0;");
+            jdbcTemplate.execute("UPDATE sections SET rally_points = 0 WHERE rally_points IS NULL;");
+            jdbcTemplate.execute("ALTER TABLE sections ADD COLUMN IF NOT EXISTS rally_wins integer DEFAULT 0;");
+            jdbcTemplate.execute("UPDATE sections SET rally_wins = 0 WHERE rally_wins IS NULL;");
 
             // 3. Reports table self-healing for universal reporting
             try {

@@ -13,4 +13,5 @@ public interface SectionRepository extends JpaRepository<Section, Long> {
     List<Section> findByCollegeIdAndChipIgnoreCase(Long collegeId, String chip);
     List<Section> findByCollegeIdAndNameContainingIgnoreCase(Long collegeId, String name);
     Optional<Section> findByCollegeIdAndName(Long collegeId, String name);
+    Optional<Section> findByCollegeIdAndNameIgnoreCase(Long collegeId, String name);
 }

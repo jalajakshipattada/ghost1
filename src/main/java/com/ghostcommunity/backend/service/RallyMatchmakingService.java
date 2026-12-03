@@ -39,6 +39,14 @@ public class RallyMatchmakingService {
     private static final int MIN_PLAYERS_TO_START = 2;
     private static final int MAX_PLAYERS_PER_ROOM = 10;
     private static final int COUNTDOWN_SECONDS = 5;
+    private static final int[] TOP_3_POINTS = {5, 3, 1};
+
+    public static int calculatePointsForRank(int rank) {
+        if (rank >= 1 && rank <= TOP_3_POINTS.length) {
+            return TOP_3_POINTS[rank - 1];
+        }
+        return 0;
+    }
 
     private static class RoomStateInternal {
         String roomId;
@@ -140,32 +148,74 @@ public class RallyMatchmakingService {
     public synchronized FinishEvent recordFinish(FinishEvent event) {
         Long collegeId = event.getCollegeId() != null ? event.getCollegeId() : 1L;
         var rooms = collegeRooms.get(collegeId);
-        if (rooms == null) return event;
+        RoomStateInternal room = (rooms != null && event.getRoomId() != null)
+                ? rooms.get(event.getRoomId())
+                : null;
 
-        RoomStateInternal room = rooms.get(event.getRoomId());
-        if (room == null) return event;
+        int rank;
+        if (room != null && room.players.size() >= MIN_PLAYERS_TO_START) {
+            // Prevent duplicate finish submissions by the same player in the same multiplayer room
+            if (event.getPlayerId() != null && !event.getPlayerId().isBlank()) {
+                for (FinishEvent existing : room.finishes) {
+                    if (event.getPlayerId().equals(existing.getPlayerId())) {
+                        return existing;
+                    }
+                }
+            }
+            rank = room.finishes.size() + 1;
+            room.finishes.add(event);
+            if (room.finishes.size() >= room.players.size()) {
+                room.status = "FINISHED";
+            }
+        } else {
+            // Single-player / AI-bot room: respect reported finish position against bots
+            rank = event.getRank() > 0 ? event.getRank() : 1;
+            if (room != null) {
+                room.finishes.add(event);
+                room.status = "FINISHED";
+            }
+        }
 
-        // Calculate rank based on finish order
-        int rank = room.finishes.size() + 1;
         event.setRank(rank);
 
-        // Points formula: 1st=25, 2nd=18, 3rd=15, 4th=12, 5th=10, 6th=8, 7th=6, 8th=4, 9th=2, 10th=1
-        int[] pointTable = {25, 18, 15, 12, 10, 8, 6, 4, 2, 1};
-        int points = rank <= pointTable.length ? pointTable[rank - 1] : 1;
+        // Top 3 only: 1st = 5 pts, 2nd = 3 pts, 3rd = 1 pt, 4th+ = 0 pts (unlimited cumulative)
+        int points = calculatePointsForRank(rank);
         event.setPointsAwarded(points);
 
-        room.finishes.add(event);
+        String branch = (event.getBranch() != null && !event.getBranch().isBlank())
+                ? event.getBranch().trim()
+                : "CSE-1";
 
-        // Award points to branch/section
-        String branch = event.getBranch() != null ? event.getBranch() : "CSE-1";
         collegeBranchPoints.putIfAbsent(collegeId, new ConcurrentHashMap<>());
-        collegeBranchPoints.get(collegeId).putIfAbsent(branch, new AtomicInteger(0));
-        int totalBranchPoints = collegeBranchPoints.get(collegeId).get(branch).addAndGet(points);
+        collegeBranchWins.putIfAbsent(collegeId, new ConcurrentHashMap<>());
 
-        if (rank == 1) {
-            collegeBranchWins.putIfAbsent(collegeId, new ConcurrentHashMap<>());
+        int totalBranchPoints = 0;
+        Optional<Section> secOpt = sectionRepository.findByCollegeIdAndNameIgnoreCase(collegeId, branch);
+        if (secOpt.isPresent()) {
+            Section sec = secOpt.get();
+            branch = sec.getName();
+            event.setBranch(branch);
+            if (points > 0) {
+                sec.setRallyPoints(sec.getRallyPoints() + points);
+                if (rank == 1) {
+                    sec.setRallyWins(sec.getRallyWins() + 1);
+                }
+                sectionRepository.save(sec);
+            }
+            totalBranchPoints = sec.getRallyPoints();
+            collegeBranchPoints.get(collegeId).put(branch, new AtomicInteger(sec.getRallyPoints()));
+            collegeBranchWins.get(collegeId).put(branch, new AtomicInteger(sec.getRallyWins()));
+        } else {
+            collegeBranchPoints.get(collegeId).putIfAbsent(branch, new AtomicInteger(0));
             collegeBranchWins.get(collegeId).putIfAbsent(branch, new AtomicInteger(0));
-            collegeBranchWins.get(collegeId).get(branch).incrementAndGet();
+            if (points > 0) {
+                totalBranchPoints = collegeBranchPoints.get(collegeId).get(branch).addAndGet(points);
+                if (rank == 1) {
+                    collegeBranchWins.get(collegeId).get(branch).incrementAndGet();
+                }
+            } else {
+                totalBranchPoints = collegeBranchPoints.get(collegeId).get(branch).get();
+            }
         }
 
         // Store in recent finishes for college
@@ -175,19 +225,31 @@ public class RallyMatchmakingService {
         if (recents.size() > 15) recents.remove(recents.size() - 1);
 
         // Persist points to database user if applicable
-        try {
-            if (event.getPlayerName() != null) {
-                userRepository.findByGhostNameAndCollegeId(event.getPlayerName(), collegeId).ifPresent(u -> {
+        if (points > 0) {
+            try {
+                Optional<User> userOpt = Optional.empty();
+                String lookupName = event.getPlayerName();
+                if (lookupName != null && !lookupName.isBlank()) {
+                    userOpt = userRepository.findByGhostNameAndCollegeId(lookupName, collegeId);
+                    if (userOpt.isEmpty()) {
+                        userOpt = userRepository.findByCollegeId(collegeId).stream()
+                                .filter(u -> u.getRealName() != null && u.getRealName().equalsIgnoreCase(lookupName.trim()))
+                                .findFirst();
+                    }
+                }
+                userOpt.ifPresent(u -> {
                     u.setWarPoints(u.getWarPoints() + points);
                     userRepository.save(u);
                 });
+            } catch (Exception e) {
+                log.warn("[Rally] Could not persist war points to DB user: {}", e.getMessage());
             }
-        } catch (Exception e) {
-            log.warn("[Rally] Could not persist war points to DB user: {}", e.getMessage());
         }
 
         // Broadcast race finish event & updated community leaderboard
-        messagingTemplate.convertAndSend("/topic/rally/" + collegeId + "/" + room.roomId + "/finish", event);
+        if (room != null) {
+            messagingTemplate.convertAndSend("/topic/rally/" + collegeId + "/" + room.roomId + "/finish", event);
+        }
         broadcastLeaderboard(collegeId);
 
         log.info("[Rally] Race finish: #{} {} ({}) +{} pts! Total for {}: {}",
@@ -204,18 +266,39 @@ public class RallyMatchmakingService {
         var bPoints = collegeBranchPoints.get(collegeId);
         var bWins = collegeBranchWins.get(collegeId);
 
-        // Ensure default branches from DB or presets exist
-        List<String> defaultBranches = List.of("CSE-1", "CSE-2", "ECE", "MECH", "CIVIL", "AIML");
-        for (String b : defaultBranches) {
-            bPoints.putIfAbsent(b, new AtomicInteger(0));
-            bWins.putIfAbsent(b, new AtomicInteger(0));
+        // Dynamically load ALL sections for this college from DB (including any added from Admin)
+        Map<String, int[]> merged = new LinkedHashMap<>();
+        Map<String, String> canonicalUpperToName = new HashMap<>();
+        List<Section> dbSections = sectionRepository.findByCollegeId(collegeId);
+        if (dbSections != null) {
+            for (Section s : dbSections) {
+                if (s.getName() == null || s.getName().isBlank()) continue;
+                String name = s.getName().trim();
+                canonicalUpperToName.putIfAbsent(name.toUpperCase(), name);
+                merged.put(name, new int[]{s.getRallyPoints(), s.getRallyWins()});
+            }
         }
 
-        List<BranchStanding> standings = bPoints.entrySet().stream()
+        // Include any branches recorded in-memory that do not have a matching DB section row
+        bPoints.forEach((branchName, ptsAtomic) -> {
+            if (branchName == null || branchName.isBlank()) return;
+            String upper = branchName.trim().toUpperCase();
+            if (!canonicalUpperToName.containsKey(upper)) {
+                int wins = bWins.getOrDefault(branchName, new AtomicInteger(0)).get();
+                merged.put(branchName, new int[]{ptsAtomic.get(), wins});
+            }
+        });
+
+        int maxPoints = merged.values().stream()
+                .mapToInt(v -> v[0])
+                .max()
+                .orElse(0);
+
+        List<BranchStanding> standings = merged.entrySet().stream()
                 .map(e -> {
-                    int pts = e.getValue().get();
-                    int wins = bWins.getOrDefault(e.getKey(), new AtomicInteger(0)).get();
-                    int percentage = Math.min(100, (int) ((pts / 100.0) * 100));
+                    int pts = e.getValue()[0];
+                    int wins = e.getValue()[1];
+                    int percentage = maxPoints > 0 ? Math.min(100, Math.round((pts * 100.0f) / maxPoints)) : 0;
                     return BranchStanding.builder()
                             .branch(e.getKey())
                             .points(pts)
@@ -223,16 +306,23 @@ public class RallyMatchmakingService {
                             .wins(wins)
                             .build();
                 })
-                .sorted((a, b) -> Integer.compare(b.getPoints(), a.getPoints()))
+                .sorted((a, b) -> {
+                    int cmp = Integer.compare(b.getPoints(), a.getPoints());
+                    if (cmp != 0) return cmp;
+                    cmp = Integer.compare(b.getWins(), a.getWins());
+                    if (cmp != 0) return cmp;
+                    return String.valueOf(a.getBranch()).compareToIgnoreCase(String.valueOf(b.getBranch()));
+                })
                 .collect(Collectors.toList());
 
-        String leader = !standings.isEmpty() ? standings.get(0).getBranch() : "CSE-1";
+        String leader = !standings.isEmpty() ? standings.get(0).getBranch() : "";
 
         return LeaderboardResponse.builder()
                 .collegeId(collegeId)
                 .standings(standings)
                 .leadingBranch(leader)
-                .targetPoints(100)
+                .targetPoints(0) // 0 indicates unlimited cumulative scoring
+                .unlimited(true)
                 .recentFinishes(recentFinishes.getOrDefault(collegeId, Collections.emptyList()))
                 .build();
     }
@@ -242,7 +332,7 @@ public class RallyMatchmakingService {
         messagingTemplate.convertAndSend("/topic/rally/" + room.collegeId + "/" + room.roomId + "/status", state);
     }
 
-    private void broadcastLeaderboard(Long collegeId) {
+    public void broadcastLeaderboard(Long collegeId) {
         LeaderboardResponse lb = getLeaderboard(collegeId);
         messagingTemplate.convertAndSend("/topic/rally/" + collegeId + "/leaderboard", lb);
     }

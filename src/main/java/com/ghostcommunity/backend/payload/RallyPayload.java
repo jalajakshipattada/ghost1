@@ -89,8 +89,8 @@ public class RallyPayload {
     @Builder
     public static class BranchStanding {
         private String branch; // e.g. "CSE-1"
-        private int points; // cumulative points
-        private int percentage; // progress to 100
+        private int points; // unlimited cumulative points
+        private int percentage; // relative percentage compared to leader
         private int wins;
     }
 
@@ -102,7 +102,8 @@ public class RallyPayload {
         private Long collegeId;
         private List<BranchStanding> standings;
         private String leadingBranch;
-        private int targetPoints; // 100
+        private int targetPoints; // 0 = unlimited
+        private boolean unlimited;
         private List<FinishEvent> recentFinishes;
     }
 }

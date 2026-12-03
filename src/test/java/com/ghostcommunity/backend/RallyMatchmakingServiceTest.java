@@ -173,4 +173,33 @@ class RallyMatchmakingServiceTest {
         assertEquals(0, fourth.getPointsAwarded());
         assertEquals(3, cse1.getRallyPoints());
     }
+
+    @Test
+    void testRoomStartsCountdownOnSecondPlayerAndLeaveRevertsOrRemoves() {
+        RoomState r1 = rallyService.joinOrCreateRoom(
+                JoinRequest.builder().playerId("101").playerName("Varun").branch("CSE-1").collegeId(1L).build());
+        assertEquals("WAITING", r1.getStatus());
+        assertEquals(1, r1.getPlayerCount());
+
+        RoomState fetched = rallyService.getRoomState(1L, r1.getRoomId());
+        assertNotNull(fetched);
+        assertEquals("WAITING", fetched.getStatus());
+
+        RoomState r2 = rallyService.joinOrCreateRoom(
+                JoinRequest.builder().playerId("102").playerName("Chirag").branch("ECE").collegeId(1L).build());
+        assertEquals(r1.getRoomId(), r2.getRoomId());
+        assertEquals("COUNTDOWN", r2.getStatus());
+        assertEquals(2, r2.getPlayerCount());
+
+        // Player 2 leaves before launch -> room reverts to WAITING
+        rallyService.leaveRoom(1L, r1.getRoomId(), "102");
+        RoomState afterLeave = rallyService.getRoomState(1L, r1.getRoomId());
+        assertNotNull(afterLeave);
+        assertEquals("WAITING", afterLeave.getStatus());
+        assertEquals(1, afterLeave.getPlayerCount());
+
+        // Player 1 leaves -> empty waiting room cleaned up
+        rallyService.leaveRoom(1L, r1.getRoomId(), "101");
+        assertNull(rallyService.getRoomState(1L, r1.getRoomId()));
+    }
 }

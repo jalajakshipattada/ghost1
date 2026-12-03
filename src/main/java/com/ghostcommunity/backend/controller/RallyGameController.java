@@ -89,6 +89,27 @@ public class RallyGameController {
         return ResponseEntity.ok(room);
     }
 
+    @GetMapping("/api/rally/room/{collegeId}/{roomId}")
+    public ResponseEntity<?> getRoomStatus(@PathVariable Long collegeId, @PathVariable String roomId) {
+        RoomState room = matchmakingService.getRoomState(collegeId, roomId);
+        if (room == null) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(room);
+    }
+
+    @PostMapping("/api/rally/leave")
+    public ResponseEntity<?> leaveRoom(@RequestBody java.util.Map<String, Object> body) {
+        Long collegeId = 1L;
+        if (body.get("collegeId") instanceof Number n) {
+            collegeId = n.longValue();
+        }
+        String roomId = body.get("roomId") != null ? body.get("roomId").toString() : null;
+        String playerId = body.get("playerId") != null ? body.get("playerId").toString() : null;
+        matchmakingService.leaveRoom(collegeId, roomId, playerId);
+        return ResponseEntity.ok(java.util.Map.of("success", true));
+    }
+
     @PostMapping("/api/rally/finish")
     public ResponseEntity<FinishEvent> restFinishRace(@RequestBody FinishEvent finishEvent) {
         try {

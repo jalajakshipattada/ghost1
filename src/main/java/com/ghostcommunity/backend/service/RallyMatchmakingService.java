@@ -87,19 +87,21 @@ public class RallyMatchmakingService {
             log.info("[Rally] Created dynamic new room {} for college {}", newRoomId, collegeId);
         }
 
-        // 3. Add player to the room
-        int nextGridSlot = targetRoom.players.size() + 1;
-        PlayerInfo pInfo = PlayerInfo.builder()
-                .playerId(req.getPlayerId())
-                .playerName(req.getPlayerName() != null ? req.getPlayerName() : "GhostRacer")
-                .branch(req.getBranch() != null ? req.getBranch() : "CSE-1")
-                .gridSlot(nextGridSlot)
-                .ready(true)
-                .build();
-        targetRoom.players.put(req.getPlayerId(), pInfo);
-
-        log.info("[Rally] Player {} ({}) joined room {}. Total players: {}",
-                pInfo.getPlayerName(), pInfo.getBranch(), targetRoom.roomId, targetRoom.players.size());
+        // 3. Add player to the room (idempotent if already in this room)
+        String pId = req.getPlayerId() != null ? req.getPlayerId() : "guest_" + System.nanoTime();
+        if (!targetRoom.players.containsKey(pId)) {
+            int nextGridSlot = targetRoom.players.size() + 1;
+            PlayerInfo pInfo = PlayerInfo.builder()
+                    .playerId(pId)
+                    .playerName(req.getPlayerName() != null ? req.getPlayerName() : "Racer")
+                    .branch(req.getBranch() != null ? req.getBranch() : "CSE-1")
+                    .gridSlot(nextGridSlot)
+                    .ready(true)
+                    .build();
+            targetRoom.players.put(pId, pInfo);
+            log.info("[Rally] Player {} ({}) joined room {}. Total players: {}",
+                    pInfo.getPlayerName(), pInfo.getBranch(), targetRoom.roomId, targetRoom.players.size());
+        }
 
         // 4. Check minimum 2 players rule
         if (targetRoom.players.size() >= MIN_PLAYERS_TO_START && targetRoom.status.equals("WAITING")) {
@@ -109,6 +111,37 @@ public class RallyMatchmakingService {
         RoomState state = buildRoomState(targetRoom);
         broadcastRoomState(targetRoom);
         return state;
+    }
+
+    public synchronized RoomState getRoomState(Long collegeId, String roomId) {
+        if (collegeId == null) collegeId = 1L;
+        var rooms = collegeRooms.get(collegeId);
+        if (rooms == null || roomId == null) return null;
+        RoomStateInternal room = rooms.get(roomId);
+        return room != null ? buildRoomState(room) : null;
+    }
+
+    public synchronized void leaveRoom(Long collegeId, String roomId, String playerId) {
+        if (collegeId == null) collegeId = 1L;
+        var rooms = collegeRooms.get(collegeId);
+        if (rooms == null || roomId == null || playerId == null) return;
+        RoomStateInternal room = rooms.get(roomId);
+        if (room == null) return;
+
+        if (room.players.remove(playerId) != null) {
+            log.info("[Rally] Player {} left room {}. Remaining: {}", playerId, roomId, room.players.size());
+            if (room.players.isEmpty() && !room.status.equals("RACING")) {
+                if (room.countdownTask != null) room.countdownTask.cancel(false);
+                rooms.remove(roomId);
+                return;
+            }
+            if (room.status.equals("COUNTDOWN") && room.players.size() < MIN_PLAYERS_TO_START) {
+                if (room.countdownTask != null) room.countdownTask.cancel(false);
+                room.status = "WAITING";
+                room.countdown = COUNTDOWN_SECONDS;
+            }
+            broadcastRoomState(room);
+        }
     }
 
     private void startCountdown(RoomStateInternal room) {
@@ -121,15 +154,22 @@ public class RallyMatchmakingService {
 
         room.countdownTask = scheduler.scheduleAtFixedRate(() -> {
             try {
-                if (room.countdown > 0) {
-                    room.countdown--;
-                    broadcastRoomState(room);
-                } else {
-                    // Launch Race!
-                    room.status = "RACING";
-                    broadcastRoomState(room);
-                    if (room.countdownTask != null) room.countdownTask.cancel(false);
-                    log.info("[Rally] Race launched in room {} with {} players!", room.roomId, room.players.size());
+                synchronized (RallyMatchmakingService.this) {
+                    if (!room.status.equals("COUNTDOWN")) {
+                        if (room.countdownTask != null) room.countdownTask.cancel(false);
+                        return;
+                    }
+                    if (room.countdown > 1) {
+                        room.countdown--;
+                        broadcastRoomState(room);
+                    } else {
+                        // Launch Race!
+                        room.countdown = 0;
+                        room.status = "RACING";
+                        broadcastRoomState(room);
+                        if (room.countdownTask != null) room.countdownTask.cancel(false);
+                        log.info("[Rally] Race launched in room {} with {} players!", room.roomId, room.players.size());
+                    }
                 }
             } catch (Exception e) {
                 log.error("[Rally] Error during countdown tick", e);

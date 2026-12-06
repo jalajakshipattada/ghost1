@@ -183,6 +183,15 @@ class NotificationServiceTest {
         assertEquals("REVEAL_REQUEST", revealMsg.getType());
         assertTrue(revealMsg.getTitle().contains("PhantomFox requested to reveal identity"));
         assertFalse(revealMsg.getTitle().contains("Alice Real"));
+
+        notificationService.notifyIdentityRevealDeclined(101L, 102L, "PhantomFox");
+        ArgumentCaptor<List<AppNotification>> declineCap = ArgumentCaptor.forClass(List.class);
+        verify(notificationRepository, times(3)).saveAll(declineCap.capture());
+        AppNotification declinedMsg = declineCap.getValue().get(0);
+        assertEquals("GHOST_CHAT", declinedMsg.getType());
+        assertEquals("GHOST", declinedMsg.getChatMode());
+        assertTrue(declinedMsg.getTitle().contains("PhantomFox declined your reveal request"));
+        assertFalse(declinedMsg.getTitle().contains("Alice Real"));
     }
 
     @Test

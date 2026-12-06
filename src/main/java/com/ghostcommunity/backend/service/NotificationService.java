@@ -237,6 +237,30 @@ public class NotificationService {
     }
 
     @Async
+    public void notifyIdentityRevealDeclined(Long declinerId, Long partnerId, String declinerGhostName) {
+        if (declinerId == null || partnerId == null || declinerId.equals(partnerId)) {
+            return;
+        }
+        User partner = userRepository.findById(partnerId).orElse(null);
+        if (partner == null) {
+            return;
+        }
+        String ghost = (declinerGhostName != null && !declinerGhostName.isBlank())
+                ? declinerGhostName.trim()
+                : "Ghost";
+        String title = "\uD83D\uDC7B " + ghost + " declined your reveal request";
+        String body = ghost + " chose to stay anonymous in Ghost Chat.";
+
+        Map<String, String> data = new HashMap<>();
+        data.put("type", "GHOST_CHAT");
+        data.put("targetId", String.valueOf(declinerId));
+        data.put("chatMode", "GHOST");
+        data.put("senderName", ghost);
+
+        deliverToUsers(List.of(partner), "GHOST_CHAT", title, body, String.valueOf(declinerId), "GHOST", ghost, data);
+    }
+
+    @Async
     public void notifySectionChatMessage(Long collegeId, Long sectionId, String sectionName, Long senderId, String senderGhostName, String messageContent, String messageType) {
         if (sectionId == null || senderId == null) {
             return;

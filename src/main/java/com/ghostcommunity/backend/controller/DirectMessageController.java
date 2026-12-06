@@ -311,10 +311,10 @@ public class DirectMessageController {
         messagingTemplate.convertAndSend("/topic/user/" + me.getId(), payload);
 
         if (notificationService != null && !me.getId().equals(partner.getId())) {
-            String acceptorName = (me.getRealName() != null && !me.getRealName().isBlank() && !me.getRealName().equalsIgnoreCase("Student"))
-                    ? me.getRealName()
-                    : me.getGhostName();
-            notificationService.notifyIdentityRevealed(me.getId(), partner.getId(), acceptorName);
+            String declinerGhost = (me.getGhostName() != null && !me.getGhostName().isBlank())
+                    ? me.getGhostName()
+                    : "Ghost";
+            notificationService.notifyIdentityRevealDeclined(me.getId(), partner.getId(), declinerGhost);
         }
 
         return ResponseEntity.ok(payload);

@@ -25,6 +25,9 @@ public class RallyMatchmakingService {
     private final SectionRepository sectionRepository;
     private final UserRepository userRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private NotificationService notificationService;
+
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
     private final AtomicInteger roomCounter = new AtomicInteger(100);
 
@@ -291,6 +294,11 @@ public class RallyMatchmakingService {
             messagingTemplate.convertAndSend("/topic/rally/" + collegeId + "/" + room.roomId + "/finish", event);
         }
         broadcastLeaderboard(collegeId);
+
+        if (notificationService != null && points > 0) {
+            notificationService.notifyRallySectionPoints(
+                    collegeId, branch, points, rank, event.getPlayerName(), totalBranchPoints);
+        }
 
         log.info("[Rally] Race finish: #{} {} ({}) +{} pts! Total for {}: {}",
                 rank, event.getPlayerName(), branch, points, branch, totalBranchPoints);

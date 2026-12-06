@@ -35,6 +35,9 @@ public class MessageController {
     private final com.ghostcommunity.backend.repository.SectionReadRepository sectionReadRepository;
     private final MessageReactionRepository messageReactionRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ghostcommunity.backend.service.NotificationService notificationService;
+
     /**
      * POST /api/messages/section/{sectionId}
      * Universal endpoint to send messages / post shares directly to a section.
@@ -122,6 +125,16 @@ public class MessageController {
                 .build();
 
         messagingTemplate.convertAndSend("/topic/section/" + sectionId, response);
+
+        if (notificationService != null) {
+            notificationService.notifySectionChatMessage(
+                    destinationSection.getId(),
+                    destinationSection.getName(),
+                    author.getId(),
+                    broadcastGhost,
+                    message.getContent(),
+                    message.getMessageType());
+        }
 
         return ResponseEntity.ok(response);
     }

@@ -40,6 +40,9 @@ public class FeedController {
     private final com.ghostcommunity.backend.repository.SectionReadRepository sectionReadRepository;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ghostcommunity.backend.service.NotificationService notificationService;
+
     public Map<String, Object> formatPostMap(Post post, User user) {
         Map<String, Object> map = new HashMap<>();
         map.put("id", post.getId());
@@ -407,6 +410,7 @@ public class FeedController {
         Post post = postRepository.findById(postId).orElseThrow();
 
         var existingOpt = postLikeRepository.findByPostIdAndUserId(postId, user.getId());
+        int prevVote = existingOpt.map(l -> l.getVoteValue() != null ? l.getVoteValue() : 1).orElse(0);
         if (existingOpt.isPresent()) {
             PostLike existing = existingOpt.get();
             int currentVal = existing.getVoteValue() != null ? existing.getVoteValue() : 1;
@@ -429,6 +433,16 @@ public class FeedController {
         int newScore = postLikeRepository.getScoreByPostId(postId);
         var updatedOpt = postLikeRepository.findByPostIdAndUserId(postId, user.getId());
         int updatedVote = updatedOpt.map(l -> l.getVoteValue() != null ? l.getVoteValue() : 1).orElse(0);
+
+        if (notificationService != null && updatedVote > 0 && prevVote <= 0
+                && post.getAuthor() != null && !post.getAuthor().getId().equals(user.getId())) {
+            notificationService.notifyPostLike(
+                    post.getId(),
+                    post.getAuthor().getId(),
+                    user.getId(),
+                    user.getGhostName(),
+                    post.getContent());
+        }
 
         Map<String, Object> res = new HashMap<>();
         res.put("score", newScore);

@@ -1,0 +1,103 @@
+package com.ghostcommunity.backend.controller;
+
+import com.ghostcommunity.backend.model.AppNotification;
+import com.ghostcommunity.backend.model.User;
+import com.ghostcommunity.backend.repository.AppNotificationRepository;
+import com.ghostcommunity.backend.repository.UserRepository;
+import com.ghostcommunity.backend.security.UserDetailsImpl;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+@CrossOrigin(origins = "*", maxAge = 3600)
+@RestController
+@RequestMapping("/api/notifications")
+@RequiredArgsConstructor
+public class NotificationController {
+
+    private final UserRepository userRepository;
+    private final AppNotificationRepository notificationRepository;
+
+    private User getCurrentUser() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        UserDetailsImpl userDetails = (UserDetailsImpl) auth.getPrincipal();
+        return userRepository.findById(userDetails.getId()).orElseThrow();
+    }
+
+    @PostMapping("/token")
+    public ResponseEntity<?> registerFcmToken(@RequestBody Map<String, String> body) {
+        User user = getCurrentUser();
+        String token = body != null ? body.get("token") : null;
+        if (token == null || token.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "FCM token is required"));
+        }
+        user.setFcmToken(token.trim());
+        userRepository.save(user);
+        return ResponseEntity.ok(Map.of("status", "registered"));
+    }
+
+    @DeleteMapping("/token")
+    public ResponseEntity<?> clearFcmToken() {
+        User user = getCurrentUser();
+        user.setFcmToken(null);
+        userRepository.save(user);
+        return ResponseEntity.ok(Map.of("status", "cleared"));
+    }
+
+    @GetMapping
+    public ResponseEntity<?> getMyNotifications(@RequestParam(defaultValue = "50") int limit) {
+        User user = getCurrentUser();
+        int safeLimit = Math.max(1, Math.min(limit, 100));
+        List<AppNotification> items = notificationRepository
+                .findByRecipientIdOrderByCreatedAtDesc(user.getId(), PageRequest.of(0, safeLimit));
+        long unreadCount = notificationRepository.countByRecipientIdAndIsReadFalse(user.getId());
+
+        List<Map<String, Object>> payload = items.stream().map(n -> {
+            Map<String, Object> row = new HashMap<>();
+            row.put("id", n.getId());
+            row.put("type", n.getType());
+            row.put("title", n.getTitle());
+            row.put("body", n.getBody());
+            row.put("targetId", n.getTargetId());
+            row.put("chatMode", n.getChatMode());
+            row.put("senderName", n.getSenderName());
+            row.put("isRead", n.isRead());
+            row.put("createdAt", n.getCreatedAt());
+            return row;
+        }).toList();
+
+        return ResponseEntity.ok(Map.of(
+                "unreadCount", unreadCount,
+                "notifications", payload
+        ));
+    }
+
+    @GetMapping("/unread-count")
+    public ResponseEntity<?> getUnreadCount() {
+        User user = getCurrentUser();
+        long unreadCount = notificationRepository.countByRecipientIdAndIsReadFalse(user.getId());
+        return ResponseEntity.ok(Map.of("unreadCount", unreadCount));
+    }
+
+    @PostMapping("/read-all")
+    public ResponseEntity<?> markAllRead() {
+        User user = getCurrentUser();
+        notificationRepository.markAllAsRead(user.getId());
+        return ResponseEntity.ok(Map.of("status", "ok", "unreadCount", 0));
+    }
+
+    @PostMapping("/{notificationId}/read")
+    public ResponseEntity<?> markOneRead(@PathVariable Long notificationId) {
+        User user = getCurrentUser();
+        notificationRepository.markOneAsRead(notificationId, user.getId());
+        long unreadCount = notificationRepository.countByRecipientIdAndIsReadFalse(user.getId());
+        return ResponseEntity.ok(Map.of("status", "ok", "unreadCount", unreadCount));
+    }
+}

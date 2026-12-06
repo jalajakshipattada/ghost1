@@ -57,4 +57,16 @@ public interface UserRepository extends JpaRepository<User, Long> {
            "WHEN LOWER(COALESCE(u.ghostName, '')) LIKE LOWER(CONCAT(:query, '%')) THEN 3 " +
            "ELSE 4 END, u.realName ASC")
     List<User> searchAllByRealName(@Param("query") String query);
+
+    @Query("SELECT u FROM User u WHERE u.college.id = :collegeId AND u.id <> :excludeUserId AND " +
+           "(u.status IS NULL OR (u.status != com.ghostcommunity.backend.model.UserStatus.SUSPENDED AND u.status != com.ghostcommunity.backend.model.UserStatus.BANNED))")
+    List<User> findActiveCollegeRecipients(@Param("collegeId") Long collegeId, @Param("excludeUserId") Long excludeUserId);
+
+    @Query("SELECT u FROM User u WHERE u.college.id = :collegeId AND " +
+           "(u.status IS NULL OR (u.status != com.ghostcommunity.backend.model.UserStatus.SUSPENDED AND u.status != com.ghostcommunity.backend.model.UserStatus.BANNED))")
+    List<User> findAllActiveInCollege(@Param("collegeId") Long collegeId);
+
+    @Query("SELECT u FROM User u WHERE u.primarySection.id = :sectionId AND u.id <> :excludeUserId AND " +
+           "(u.status IS NULL OR (u.status != com.ghostcommunity.backend.model.UserStatus.SUSPENDED AND u.status != com.ghostcommunity.backend.model.UserStatus.BANNED))")
+    List<User> findActiveSectionRecipients(@Param("sectionId") Long sectionId, @Param("excludeUserId") Long excludeUserId);
 }

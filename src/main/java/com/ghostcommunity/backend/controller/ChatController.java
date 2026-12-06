@@ -31,6 +31,9 @@ public class ChatController {
     private final MessageRepository messageRepository;
     private final SectionReadRepository sectionReadRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ghostcommunity.backend.service.NotificationService notificationService;
+
     // Mobile app sends message to: /app/chat.section.1
     @MessageMapping("/chat.section.{sectionId}")
     public void sendMessageToSection(@DestinationVariable Long sectionId, @Payload ChatMessagePayload chatMessage, Authentication authentication) {
@@ -94,6 +97,16 @@ public class ChatController {
 
         // 3. Broadcast out to all students currently looking at this section's chat room
         messagingTemplate.convertAndSend("/topic/section/" + sectionId, response);
+
+        if (notificationService != null) {
+            notificationService.notifySectionChatMessage(
+                    destinationSection.getId(),
+                    destinationSection.getName(),
+                    author.getId(),
+                    author.getGhostName(),
+                    message.getContent(),
+                    message.getMessageType());
+        }
     }
 
     // Mobile app sends message to: /app/chat.allcollege
@@ -141,5 +154,15 @@ public class ChatController {
 
         // Broadcast to everyone in the author's college
         messagingTemplate.convertAndSend("/topic/college/" + author.getCollege().getId(), response);
+
+        if (notificationService != null && author.getCollege() != null) {
+            notificationService.notifyAllCollegeChatMessage(
+                    author.getCollege().getId(),
+                    author.getId(),
+                    author.getGhostName(),
+                    author.getPrimarySection() != null ? author.getPrimarySection().getName() : "",
+                    message.getContent(),
+                    message.getMessageType());
+        }
     }
 }

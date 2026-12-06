@@ -80,6 +80,9 @@ public class User {
     @Column(name = "suspension_reason", length = 500)
     private String suspensionReason;
 
+    @Column(name = "fcm_token", length = 512)
+    private String fcmToken;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

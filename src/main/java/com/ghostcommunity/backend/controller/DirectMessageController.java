@@ -24,6 +24,9 @@ public class DirectMessageController {
     private final UserRepository userRepository;
     private final SimpMessagingTemplate messagingTemplate;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ghostcommunity.backend.service.NotificationService notificationService;
+
     // DTO for inbox list items
     record InboxDto(
         Long partnerId,
@@ -213,6 +216,16 @@ public class DirectMessageController {
         // Broadcast to both users' personal topics
         messagingTemplate.convertAndSend("/topic/user/" + receiver.getId(), receiverPayload);
         messagingTemplate.convertAndSend("/topic/user/" + sender.getId(), senderPayload);
+
+        if (notificationService != null && !receiver.getId().equals(sender.getId())) {
+            notificationService.notifyDirectMessage(
+                    sender.getId(),
+                    receiver.getId(),
+                    senderDisplayName,
+                    cleanMode,
+                    dm.getContent(),
+                    dm.getMessageType());
+        }
 
         return ResponseEntity.ok(senderPayload);
     }

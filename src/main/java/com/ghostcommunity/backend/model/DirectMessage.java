@@ -41,6 +41,9 @@ public class DirectMessage {
     @Builder.Default
     private Boolean isRead = false;
 
+    @Column(name = "reactions_json", length = 1000)
+    private String reactionsJson;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

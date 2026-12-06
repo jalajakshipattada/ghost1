@@ -98,34 +98,55 @@ class NotificationServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void notifyPostLike_savesAndEmitsStomp_andIgnoresSelfLike() {
+    void notifyPostLikeAndComment_acrossCollegesShowsRealNameCollegeAndSection() {
+        College otherCollege = College.builder().id(2L).name("Canara Eng Clg").build();
+        Section otherCse = Section.builder().id(30L).name("CSE").college(otherCollege).build();
+        User chirag = User.builder()
+                .id(103L)
+                .email("chirag@canara.edu")
+                .realName("Chirag")
+                .ghostName("CyberFox")
+                .college(otherCollege)
+                .primarySection(otherCse)
+                .status(UserStatus.ACTIVE)
+                .build();
+
         when(userRepository.findById(101L)).thenReturn(Optional.of(alice));
+        when(userRepository.findByIdWithSectionAndCollege(103L)).thenReturn(Optional.of(chirag));
 
         // Self-like should do nothing
-        notificationService.notifyPostLike(55L, 101L, 101L, "PhantomFox", "Hello");
+        notificationService.notifyPostLike(55L, 101L, 101L, "Hello");
         verify(notificationRepository, never()).saveAll(any());
 
-        // Bob likes Alice's post
-        notificationService.notifyPostLike(55L, 101L, 102L, "ShadowOwl", "[DIRECT|Alice Real] First test post!");
+        // Chirag (Canara Eng Clg • CSE) likes Alice's post across colleges
+        notificationService.notifyPostLike(55L, 101L, 103L, "[DIRECT|Alice Real] First test post!");
 
-        ArgumentCaptor<List<AppNotification>> cap = ArgumentCaptor.forClass(List.class);
-        verify(notificationRepository).saveAll(cap.capture());
-        assertEquals(1, cap.getValue().size());
-        AppNotification saved = cap.getValue().get(0);
-        assertEquals("LIKE", saved.getType());
-        assertEquals("ShadowOwl liked your post", saved.getTitle());
-        assertEquals("First test post!", saved.getBody());
-        assertEquals("55", saved.getTargetId());
+        ArgumentCaptor<List<AppNotification>> likeCap = ArgumentCaptor.forClass(List.class);
+        verify(notificationRepository, times(1)).saveAll(likeCap.capture());
+        AppNotification likeNotif = likeCap.getValue().get(0);
+        assertEquals("LIKE", likeNotif.getType());
+        assertEquals("Chirag (Canara Eng Clg • CSE) liked your post", likeNotif.getTitle());
+        assertEquals("First test post!", likeNotif.getBody());
 
-        verify(messagingTemplate).convertAndSend(eq("/topic/user/101/notifications"), ArgumentMatchers.<Object>any());
+        // Chirag comments on Alice's Ghost or Direct post
+        notificationService.notifyPostComment(55L, 101L, 103L, "[REPLY:12] Awesome post!", "Post body");
+
+        ArgumentCaptor<List<AppNotification>> commentCap = ArgumentCaptor.forClass(List.class);
+        verify(notificationRepository, times(2)).saveAll(commentCap.capture());
+        AppNotification commentNotif = commentCap.getValue().get(0);
+        assertEquals("COMMENT", commentNotif.getType());
+        assertTrue(commentNotif.getTitle().contains("Chirag (Canara Eng Clg • CSE) commented"));
+        assertEquals("Awesome post!", commentNotif.getBody());
+
+        verify(messagingTemplate, times(2)).convertAndSend(eq("/topic/user/101/notifications"), ArgumentMatchers.<Object>any());
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void notifyRallySectionPoints_notifiesAllBranchesInCollege() {
+    void notifyRallySectionPoints_notifiesAllBranchesWithLeaderboardTop() {
         when(userRepository.findAllActiveInCollege(1L)).thenReturn(List.of(alice, bob));
 
-        notificationService.notifyRallySectionPoints(1L, "CSE", 3, 2, "PhantomFox", 18);
+        notificationService.notifyRallySectionPoints(1L, "CSE", 5, 1, "PhantomFox", 25, "CSE", 25, true);
 
         ArgumentCaptor<List<AppNotification>> cap = ArgumentCaptor.forClass(List.class);
         verify(notificationRepository).saveAll(cap.capture());
@@ -133,8 +154,8 @@ class NotificationServiceTest {
 
         AppNotification first = cap.getValue().get(0);
         assertEquals("RALLY_POINTS", first.getType());
-        assertTrue(first.getTitle().contains("CSE earned 3 points!"));
-        assertTrue(first.getBody().contains("finished #2"));
+        assertTrue(first.getTitle().contains("CSE is at the top (+5 points)!"));
+        assertTrue(first.getBody().contains("Play for your branch"));
 
         verify(messagingTemplate).convertAndSend(eq("/topic/user/101/notifications"), ArgumentMatchers.<Object>any());
         verify(messagingTemplate).convertAndSend(eq("/topic/user/102/notifications"), ArgumentMatchers.<Object>any());
@@ -142,41 +163,59 @@ class NotificationServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void notifyDirectMessage_ghostModeUsesGhostNameOnly() {
+    void notifyDirectMessage_handlesGhostChatAndRevealRequestWithoutLeakingRealName() {
         when(userRepository.findById(102L)).thenReturn(Optional.of(bob));
 
         notificationService.notifyDirectMessage(101L, 102L, "PhantomFox", "GHOST", "Meet at library", "TEXT");
+        notificationService.notifyDirectMessage(101L, 102L, "PhantomFox", "GHOST", "Identity Reveal Request", "REVEAL_REQUEST");
 
         ArgumentCaptor<List<AppNotification>> cap = ArgumentCaptor.forClass(List.class);
-        verify(notificationRepository).saveAll(cap.capture());
-        AppNotification saved = cap.getValue().get(0);
+        verify(notificationRepository, times(2)).saveAll(cap.capture());
 
-        assertEquals("GHOST_CHAT", saved.getType());
-        assertEquals("GHOST", saved.getChatMode());
-        assertTrue(saved.getTitle().contains("PhantomFox"));
-        assertFalse(saved.getTitle().contains("Alice Real"));
-        assertEquals("Meet at library", saved.getBody());
+        List<List<AppNotification>> allCalls = cap.getAllValues();
+        AppNotification ghostMsg = allCalls.get(0).get(0);
+        assertEquals("GHOST_CHAT", ghostMsg.getType());
+        assertEquals("GHOST", ghostMsg.getChatMode());
+        assertTrue(ghostMsg.getTitle().contains("PhantomFox"));
+        assertFalse(ghostMsg.getTitle().contains("Alice Real"));
+
+        AppNotification revealMsg = allCalls.get(1).get(0);
+        assertEquals("REVEAL_REQUEST", revealMsg.getType());
+        assertTrue(revealMsg.getTitle().contains("PhantomFox requested to reveal identity"));
+        assertFalse(revealMsg.getTitle().contains("Alice Real"));
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void notifySectionAndAllCollegeChats_notifyCorrectRecipients() {
-        when(userRepository.findActiveSectionRecipients(10L, 101L)).thenReturn(List.of(bob));
-        notificationService.notifySectionChatMessage(10L, "CSE", 101L, "PhantomFox", "", "IMAGE");
-
-        ArgumentCaptor<List<AppNotification>> secCap = ArgumentCaptor.forClass(List.class);
-        verify(notificationRepository, times(1)).saveAll(secCap.capture());
-        assertEquals("SECTION_CHAT", secCap.getValue().get(0).getType());
-        assertTrue(secCap.getValue().get(0).getTitle().contains("#CSE"));
-        assertTrue(secCap.getValue().get(0).getBody().contains("Sent an image"));
-
+    void notifySectionAndReactions_coverCommunityCollegeDirectAndGhost() {
         when(userRepository.findActiveCollegeRecipients(1L, 101L)).thenReturn(List.of(bob));
-        notificationService.notifyAllCollegeChatMessage(1L, 101L, "PhantomFox", "CSE", "Exam postponed!", "TEXT");
+        notificationService.notifySectionChatMessage(1L, 10L, "CSE", 101L, "PhantomFox", "", "IMAGE");
 
-        ArgumentCaptor<List<AppNotification>> colCap = ArgumentCaptor.forClass(List.class);
-        verify(notificationRepository, times(2)).saveAll(colCap.capture());
-        assertEquals("COLLEGE_CHAT", colCap.getValue().get(0).getType());
-        assertEquals("Exam postponed!", colCap.getValue().get(0).getBody());
+        when(userRepository.findById(101L)).thenReturn(Optional.of(alice));
+        notificationService.notifyMessageReaction("COMMUNITY", 101L, 102L, "ShadowOwl", "❤️", "https://cdn/vid.mp4", "VIDEO", 10L, "CSE");
+        notificationService.notifyMessageReaction("DIRECT", 101L, 102L, "Bob Real", "🔥", "https://cdn/vid.mp4", "VIDEO", 102L, null);
+        notificationService.notifyMessageReaction("GHOST", 101L, 102L, "ShadowOwl", "😂", "Hey", "TEXT", 102L, null);
+
+        ArgumentCaptor<List<AppNotification>> cap = ArgumentCaptor.forClass(List.class);
+        verify(notificationRepository, times(4)).saveAll(cap.capture());
+        List<List<AppNotification>> calls = cap.getAllValues();
+
+        AppNotification secChat = calls.get(0).get(0);
+        assertEquals("SECTION_CHAT", secChat.getType());
+        assertTrue(secChat.getTitle().contains("#CSE"));
+
+        AppNotification commReact = calls.get(1).get(0);
+        assertEquals("SECTION_CHAT", commReact.getType());
+        assertTrue(commReact.getTitle().contains("ShadowOwl reacted ❤️ to your video"));
+
+        AppNotification directReact = calls.get(2).get(0);
+        assertEquals("DM", directReact.getType());
+        assertTrue(directReact.getTitle().contains("Bob Real reacted 🔥 to your video"));
+
+        AppNotification ghostReact = calls.get(3).get(0);
+        assertEquals("GHOST_CHAT", ghostReact.getType());
+        assertTrue(ghostReact.getTitle().contains("ShadowOwl reacted 😂 to your message"));
+        assertFalse(ghostReact.getTitle().contains("Bob Real"));
     }
 
     @Test

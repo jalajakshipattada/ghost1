@@ -32,6 +32,9 @@ public class ReactionController {
     private final UserRepository userRepository;
     private final SimpMessagingTemplate messagingTemplate;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ghostcommunity.backend.service.NotificationService notificationService;
+
     /** POST /api/reactions/{messageId}  Body: { "emoji": "👍" } — toggles reaction */
     @PostMapping("/{messageId}")
     public ResponseEntity<?> toggleReaction(@PathVariable Long messageId,
@@ -48,6 +51,7 @@ public class ReactionController {
         }
 
         Optional<MessageReaction> existing = reactionRepository.findByMessageIdAndUserId(messageId, user.getId());
+        boolean addedOrUpdated = false;
 
         if (existing.isPresent()) {
             if (existing.get().getEmoji().equals(emoji)) {
@@ -55,10 +59,12 @@ public class ReactionController {
             } else {
                 existing.get().setEmoji(emoji);            // different emoji = replace
                 reactionRepository.save(existing.get());
+                addedOrUpdated = true;
             }
         } else {
             reactionRepository.save(MessageReaction.builder()
                     .message(message).user(user).emoji(emoji).build());
+            addedOrUpdated = true;
         }
 
         Map<String, Object> payload = buildReactionPayload(messageId);
@@ -67,6 +73,25 @@ public class ReactionController {
         if (message.getDestinationSection() != null) {
             Long sectionId = message.getDestinationSection().getId();
             messagingTemplate.convertAndSend("/topic/section/" + sectionId, (Object) payload);
+        }
+
+        if (notificationService != null && addedOrUpdated && message.getAuthor() != null
+                && !message.getAuthor().getId().equals(user.getId())) {
+            Long secId = message.getDestinationSection() != null ? message.getDestinationSection().getId() : null;
+            String secName = message.getDestinationSection() != null ? message.getDestinationSection().getName() : null;
+            String reactorGhost = (user.getGhostName() != null && !user.getGhostName().isBlank())
+                    ? user.getGhostName()
+                    : "Ghost";
+            notificationService.notifyMessageReaction(
+                    "COMMUNITY",
+                    message.getAuthor().getId(),
+                    user.getId(),
+                    reactorGhost,
+                    emoji,
+                    message.getContent(),
+                    message.getMessageType(),
+                    secId,
+                    secName);
         }
 
         return ResponseEntity.ok(payload);

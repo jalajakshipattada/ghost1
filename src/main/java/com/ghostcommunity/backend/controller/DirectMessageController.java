@@ -152,6 +152,7 @@ public class DirectMessageController {
                     .ghostName(displayName)
                     .primarySection(sender.getPrimarySection() != null ? sender.getPrimarySection().getName() : "")
                     .gender(sender.getGender())
+                    .reactions(aggregateEmojiCounts(parseUserReactions(m.getReactionsJson())))
                     .createdAt(m.getCreatedAt())
                     .build();
         }).toList();
@@ -266,6 +267,13 @@ public class DirectMessageController {
         messagingTemplate.convertAndSend("/topic/user/" + partner.getId(), payload);
         messagingTemplate.convertAndSend("/topic/user/" + me.getId(), payload);
 
+        if (notificationService != null && !me.getId().equals(partner.getId())) {
+            String acceptorName = (me.getRealName() != null && !me.getRealName().isBlank() && !me.getRealName().equalsIgnoreCase("Student"))
+                    ? me.getRealName()
+                    : me.getGhostName();
+            notificationService.notifyIdentityRevealed(me.getId(), partner.getId(), acceptorName);
+        }
+
         return ResponseEntity.ok(payload);
     }
 
@@ -301,6 +309,13 @@ public class DirectMessageController {
 
         messagingTemplate.convertAndSend("/topic/user/" + partner.getId(), payload);
         messagingTemplate.convertAndSend("/topic/user/" + me.getId(), payload);
+
+        if (notificationService != null && !me.getId().equals(partner.getId())) {
+            String acceptorName = (me.getRealName() != null && !me.getRealName().isBlank() && !me.getRealName().equalsIgnoreCase("Student"))
+                    ? me.getRealName()
+                    : me.getGhostName();
+            notificationService.notifyIdentityRevealed(me.getId(), partner.getId(), acceptorName);
+        }
 
         return ResponseEntity.ok(payload);
     }
@@ -402,5 +417,125 @@ public class DirectMessageController {
         }
 
         return ResponseEntity.ok(Map.of("message", "Chat cleared for you successfully."));
+    }
+
+    /** POST /api/dm/message/{messageId}/react  Body: { "emoji": "❤️" } */
+    @PostMapping("/message/{messageId}/react")
+    public ResponseEntity<?> reactToMessage(
+            @PathVariable Long messageId,
+            @RequestBody Map<String, String> body) {
+
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        User user = userRepository.findById(userDetails.getId()).orElseThrow();
+        DirectMessage dm = dmRepository.findById(messageId)
+                .orElseThrow(() -> new RuntimeException("Direct message not found"));
+
+        boolean isSender = dm.getSender().getId().equals(user.getId());
+        boolean isReceiver = dm.getReceiver().getId().equals(user.getId());
+        if (!isSender && !isReceiver) {
+            return ResponseEntity.status(403).body(Map.of("message", "Not authorized to react to this message"));
+        }
+
+        String emoji = body != null ? body.get("emoji") : null;
+        if (emoji == null || emoji.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Emoji required"));
+        }
+        emoji = emoji.trim();
+
+        Map<String, String> userReactions = parseUserReactions(dm.getReactionsJson());
+        String uidKey = String.valueOf(user.getId());
+        String previous = userReactions.get(uidKey);
+        boolean addedOrUpdated;
+        if (emoji.equals(previous)) {
+            userReactions.remove(uidKey);
+            addedOrUpdated = false;
+        } else {
+            userReactions.put(uidKey, emoji);
+            addedOrUpdated = true;
+        }
+
+        dm.setReactionsJson(serializeUserReactions(userReactions));
+        dmRepository.save(dm);
+
+        Map<String, Long> emojiCounts = aggregateEmojiCounts(userReactions);
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("action", "REACTION");
+        payload.put("messageId", dm.getId());
+        payload.put("reactions", emojiCounts);
+
+        Long partnerId = isSender ? dm.getReceiver().getId() : dm.getSender().getId();
+        messagingTemplate.convertAndSend("/topic/user/" + user.getId(), (Object) payload);
+        messagingTemplate.convertAndSend("/topic/user/" + partnerId, (Object) payload);
+
+        if (notificationService != null && addedOrUpdated && !isSender) {
+            boolean isGhost = "GHOST".equalsIgnoreCase(dm.getChatMode());
+            String cleanMode = isGhost ? "GHOST" : "DIRECT";
+            String reactorName = isGhost
+                    ? (user.getGhostName() != null && !user.getGhostName().isBlank() ? user.getGhostName() : "Ghost")
+                    : (user.getRealName() != null && !user.getRealName().isBlank() && !user.getRealName().equalsIgnoreCase("Student")
+                            ? user.getRealName()
+                            : user.getGhostName());
+
+            notificationService.notifyMessageReaction(
+                    cleanMode,
+                    dm.getSender().getId(),
+                    user.getId(),
+                    reactorName,
+                    emoji,
+                    dm.getContent(),
+                    dm.getMessageType(),
+                    user.getId(),
+                    null);
+        }
+
+        return ResponseEntity.ok(payload);
+    }
+
+    private Map<String, String> parseUserReactions(String raw) {
+        Map<String, String> map = new LinkedHashMap<>();
+        if (raw == null || raw.isBlank()) {
+            return map;
+        }
+        for (String entry : raw.split(";")) {
+            if (entry.isBlank()) continue;
+            int eq = entry.indexOf('=');
+            if (eq <= 0) continue;
+            String uid = entry.substring(0, eq).trim();
+            String b64 = entry.substring(eq + 1).trim();
+            try {
+                String emoji = new String(Base64.getDecoder().decode(b64), java.nio.charset.StandardCharsets.UTF_8);
+                if (!emoji.isBlank()) {
+                    map.put(uid, emoji);
+                }
+            } catch (Exception ignored) {}
+        }
+        return map;
+    }
+
+    private String serializeUserReactions(Map<String, String> userReactions) {
+        if (userReactions == null || userReactions.isEmpty()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, String> entry : userReactions.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) continue;
+            if (sb.length() > 0) sb.append(';');
+            String b64 = Base64.getEncoder().encodeToString(
+                    entry.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            sb.append(entry.getKey()).append('=').append(b64);
+        }
+        return sb.toString();
+    }
+
+    private Map<String, Long> aggregateEmojiCounts(Map<String, String> userReactions) {
+        Map<String, Long> counts = new LinkedHashMap<>();
+        if (userReactions == null || userReactions.isEmpty()) {
+            return counts;
+        }
+        for (String emoji : userReactions.values()) {
+            counts.put(emoji, counts.getOrDefault(emoji, 0L) + 1L);
+        }
+        return counts;
     }
 }

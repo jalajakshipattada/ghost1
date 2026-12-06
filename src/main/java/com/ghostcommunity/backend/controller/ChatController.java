@@ -100,6 +100,7 @@ public class ChatController {
 
         if (notificationService != null) {
             notificationService.notifySectionChatMessage(
+                    destinationSection.getCollege() != null ? destinationSection.getCollege().getId() : null,
                     destinationSection.getId(),
                     destinationSection.getName(),
                     author.getId(),

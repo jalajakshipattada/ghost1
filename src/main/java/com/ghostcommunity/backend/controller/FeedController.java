@@ -440,7 +440,6 @@ public class FeedController {
                     post.getId(),
                     post.getAuthor().getId(),
                     user.getId(),
-                    user.getGhostName(),
                     post.getContent());
         }
 
@@ -532,6 +531,17 @@ public class FeedController {
                 .parentComment(parentComment)
                 .build();
         commentRepository.save(comment);
+
+        if (notificationService != null
+                && post.getAuthor() != null && !post.getAuthor().getId().equals(user.getId())) {
+            notificationService.notifyPostComment(
+                    post.getId(),
+                    post.getAuthor().getId(),
+                    user.getId(),
+                    content,
+                    post.getContent());
+        }
+
         return ResponseEntity.ok("Comment added successfully");
     }
 

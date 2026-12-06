@@ -88,7 +88,7 @@ public class NotificationService {
     }
 
     @Async
-    public void notifyPostLike(Long postId, Long postAuthorId, Long likerId, String likerGhostName, String postContent) {
+    public void notifyPostLike(Long postId, Long postAuthorId, Long likerId, String postContent) {
         if (postAuthorId == null || likerId == null || postAuthorId.equals(likerId)) {
             return;
         }
@@ -96,8 +96,10 @@ public class NotificationService {
         if (author == null) {
             return;
         }
-        String actor = (likerGhostName != null && !likerGhostName.isBlank()) ? likerGhostName.trim() : "Someone";
-        String title = actor + " liked your post";
+        User liker = userRepository.findByIdWithSectionAndCollege(likerId)
+                .orElseGet(() -> userRepository.findById(likerId).orElse(null));
+        String actorTag = formatRealActorTag(liker);
+        String title = actorTag + " liked your post";
         String snippet = cleanPostSnippet(postContent);
         String body = snippet.isEmpty() ? "Tap to view your post" : snippet;
 
@@ -105,30 +107,75 @@ public class NotificationService {
         data.put("type", "LIKE");
         data.put("targetId", String.valueOf(postId));
 
-        deliverToUsers(List.of(author), "LIKE", title, body, String.valueOf(postId), null, actor, data);
+        deliverToUsers(List.of(author), "LIKE", title, body, String.valueOf(postId), null, actorTag, data);
     }
 
     @Async
-    public void notifyRallySectionPoints(Long collegeId, String branchName, int points, int rank, String playerName, int totalBranchPoints) {
-        if (collegeId == null || points <= 0 || branchName == null || branchName.isBlank()) {
+    public void notifyPostComment(Long postId, Long postAuthorId, Long commenterId, String commentContent, String postContent) {
+        if (postAuthorId == null || commenterId == null || postAuthorId.equals(commenterId)) {
+            return;
+        }
+        User author = userRepository.findById(postAuthorId).orElse(null);
+        if (author == null) {
+            return;
+        }
+        User commenter = userRepository.findByIdWithSectionAndCollege(commenterId)
+                .orElseGet(() -> userRepository.findById(commenterId).orElse(null));
+        String actorTag = formatRealActorTag(commenter);
+        String title = "\uD83D\uDCAC " + actorTag + " commented on your post";
+        String commentPreview = cleanCommentSnippet(commentContent);
+        String fallback = cleanPostSnippet(postContent);
+        String body = !commentPreview.isEmpty() ? commentPreview : (fallback.isEmpty() ? "Tap to view comment" : fallback);
+
+        Map<String, String> data = new HashMap<>();
+        data.put("type", "COMMENT");
+        data.put("targetId", String.valueOf(postId));
+
+        deliverToUsers(List.of(author), "COMMENT", title, body, String.valueOf(postId), null, actorTag, data);
+    }
+
+    @Async
+    public void notifyRallySectionPoints(
+            Long collegeId,
+            String earnedBranch,
+            int points,
+            int rank,
+            String playerName,
+            int earnedBranchTotal,
+            String topBranchName,
+            int topBranchPoints,
+            boolean topChanged) {
+        if (collegeId == null || points <= 0 || earnedBranch == null || earnedBranch.isBlank()) {
             return;
         }
         List<User> recipients = userRepository.findAllActiveInCollege(collegeId);
         if (recipients == null || recipients.isEmpty()) {
             return;
         }
+        String cleanEarned = earnedBranch.trim();
+        String leader = (topBranchName != null && !topBranchName.isBlank()) ? topBranchName.trim() : cleanEarned;
+        int leaderPts = topBranchPoints > 0 ? topBranchPoints : earnedBranchTotal;
         String unit = points == 1 ? "point" : "points";
-        String title = "\uD83C\uDFC6 " + branchName.trim() + " earned " + points + " " + unit + "!";
         String driver = (playerName != null && !playerName.isBlank()) ? playerName.trim() : "A racer";
-        String body = driver + " finished #" + rank + " in Ghost Rally • " + branchName.trim() + ": " + totalBranchPoints + " pts";
+
+        String title;
+        String body;
+        if (leader.equalsIgnoreCase(cleanEarned) || topChanged) {
+            title = "\uD83C\uDFC6 " + leader + " is at the top (+" + points + " " + unit + ")!";
+            body = driver + " finished #" + rank + " for " + cleanEarned + " (" + leaderPts + " pts total) — Play for your branch to increase points!";
+        } else {
+            title = "\uD83D\uDD25 " + cleanEarned + " gained +" + points + " " + unit + " • " + leader + " leads #1!";
+            body = driver + " finished #" + rank + " (" + cleanEarned + ": " + earnedBranchTotal + " pts). " + leader + " leads with " + leaderPts + " pts — Play for your branch!";
+        }
 
         Map<String, String> data = new HashMap<>();
         data.put("type", "RALLY_POINTS");
         data.put("targetId", String.valueOf(collegeId));
-        data.put("branch", branchName.trim());
+        data.put("branch", cleanEarned);
+        data.put("topBranch", leader);
         data.put("points", String.valueOf(points));
 
-        deliverToUsers(recipients, "RALLY_POINTS", title, body, String.valueOf(collegeId), null, branchName.trim(), data);
+        deliverToUsers(recipients, "RALLY_POINTS", title, body, String.valueOf(collegeId), null, leader, data);
     }
 
     @Async
@@ -142,13 +189,21 @@ public class NotificationService {
         }
         boolean isGhost = "GHOST".equalsIgnoreCase(chatMode);
         String cleanMode = isGhost ? "GHOST" : "DIRECT";
-        String type = isGhost ? "GHOST_CHAT" : "DM";
+        boolean isRevealReq = "REVEAL_REQUEST".equalsIgnoreCase(messageType);
+        String type = isRevealReq ? "REVEAL_REQUEST" : (isGhost ? "GHOST_CHAT" : "DM");
         String display = (senderDisplayName != null && !senderDisplayName.isBlank())
                 ? senderDisplayName.trim()
                 : (isGhost ? "Ghost" : "Student");
 
-        String title = isGhost ? ("\uD83D\uDC7B Ghost message from " + display) : ("\uD83D\uDCAC " + display);
-        String body = formatChatPreview(messageContent, messageType);
+        String title;
+        String body;
+        if (isRevealReq) {
+            title = "\uD83C\uDFAD " + display + " requested to reveal identity!";
+            body = "Open Ghost Chat to accept or decline this reveal request.";
+        } else {
+            title = isGhost ? ("\uD83D\uDC7B Ghost message from " + display) : ("\uD83D\uDCAC " + display);
+            body = formatChatPreview(messageContent, messageType);
+        }
 
         Map<String, String> data = new HashMap<>();
         data.put("type", type);
@@ -160,11 +215,36 @@ public class NotificationService {
     }
 
     @Async
-    public void notifySectionChatMessage(Long sectionId, String sectionName, Long senderId, String senderGhostName, String messageContent, String messageType) {
+    public void notifyIdentityRevealed(Long acceptorId, Long partnerId, String acceptorRealName) {
+        if (acceptorId == null || partnerId == null || acceptorId.equals(partnerId)) {
+            return;
+        }
+        User partner = userRepository.findById(partnerId).orElse(null);
+        if (partner == null) {
+            return;
+        }
+        String display = (acceptorRealName != null && !acceptorRealName.isBlank()) ? acceptorRealName.trim() : "Your Ghost partner";
+        String title = "\uD83C\uDFAD Identities Revealed with " + display + "!";
+        String body = display + " accepted your identity reveal request. Tap to view Direct Chat.";
+
+        Map<String, String> data = new HashMap<>();
+        data.put("type", "DM");
+        data.put("targetId", String.valueOf(acceptorId));
+        data.put("chatMode", "DIRECT");
+        data.put("senderName", display);
+
+        deliverToUsers(List.of(partner), "DM", title, body, String.valueOf(acceptorId), "DIRECT", display, data);
+    }
+
+    @Async
+    public void notifySectionChatMessage(Long collegeId, Long sectionId, String sectionName, Long senderId, String senderGhostName, String messageContent, String messageType) {
         if (sectionId == null || senderId == null) {
             return;
         }
-        List<User> recipients = userRepository.findActiveSectionRecipients(sectionId, senderId);
+        // Notify all other active students across the college dynamically (supports Admin-added sections)
+        List<User> recipients = collegeId != null
+                ? userRepository.findActiveCollegeRecipients(collegeId, senderId)
+                : userRepository.findActiveSectionRecipients(sectionId, senderId);
         if (recipients == null || recipients.isEmpty()) {
             return;
         }
@@ -180,6 +260,68 @@ public class NotificationService {
         data.put("senderName", ghost);
 
         deliverToUsers(recipients, "SECTION_CHAT", title, body, String.valueOf(sectionId), "SECTION", ghost, data);
+    }
+
+    @Async
+    public void notifyMessageReaction(
+            String chatContext,
+            Long messageAuthorId,
+            Long reactorId,
+            String reactorDisplayName,
+            String emoji,
+            String messageContent,
+            String messageType,
+            Long targetId,
+            String sectionName) {
+        if (messageAuthorId == null || reactorId == null || messageAuthorId.equals(reactorId) || emoji == null || emoji.isBlank()) {
+            return;
+        }
+        User author = userRepository.findById(messageAuthorId).orElse(null);
+        if (author == null) {
+            return;
+        }
+
+        String ctx = chatContext != null ? chatContext.trim().toUpperCase() : "COMMUNITY";
+        boolean isGhost = "GHOST".equals(ctx);
+        boolean isDirect = "DIRECT".equals(ctx);
+        String display = (reactorDisplayName != null && !reactorDisplayName.isBlank())
+                ? reactorDisplayName.trim()
+                : (isDirect ? "Student" : "Ghost");
+        String mediaLabel = describeMessageTarget(messageContent, messageType);
+
+        String type;
+        String chatMode;
+        String title;
+        String routeTargetId;
+        if (isDirect) {
+            type = "DM";
+            chatMode = "DIRECT";
+            routeTargetId = String.valueOf(reactorId);
+            title = "\uD83D\uDCAC " + display + " reacted " + emoji + " to " + mediaLabel;
+        } else if (isGhost) {
+            type = "GHOST_CHAT";
+            chatMode = "GHOST";
+            routeTargetId = String.valueOf(reactorId);
+            title = "\uD83D\uDC7B " + display + " reacted " + emoji + " to " + mediaLabel;
+        } else {
+            type = (sectionName != null && !sectionName.isBlank() && targetId != null) ? "SECTION_CHAT" : "COLLEGE_CHAT";
+            chatMode = (sectionName != null && !sectionName.isBlank()) ? "SECTION" : "COLLEGE";
+            routeTargetId = targetId != null ? String.valueOf(targetId) : "0";
+            String prefix = (sectionName != null && !sectionName.isBlank()) ? ("#" + sectionName.trim() + " • ") : "\uD83D\uDCE2 All College • ";
+            title = prefix + display + " reacted " + emoji + " to " + mediaLabel;
+        }
+
+        String preview = formatChatPreview(messageContent, messageType);
+        Map<String, String> data = new HashMap<>();
+        data.put("type", type);
+        data.put("targetId", routeTargetId);
+        data.put("chatMode", chatMode);
+        data.put("senderName", display);
+        if (sectionName != null && !sectionName.isBlank()) {
+            data.put("sectionName", sectionName.trim());
+        }
+
+        deliverToUsers(List.of(author), type, title, preview, routeTargetId, chatMode, display, data);
     }
 
     @Async
@@ -340,6 +482,60 @@ public class NotificationService {
         if (!toUpdate.isEmpty()) {
             userRepository.saveAll(toUpdate);
         }
+    }
+
+    public static String formatRealActorTag(User user) {
+        if (user == null) {
+            return "Someone";
+        }
+        String name = user.getRealName();
+        if (name == null || name.isBlank() || "Student".equalsIgnoreCase(name.trim())) {
+            name = (user.getGhostName() != null && !user.getGhostName().isBlank())
+                    ? user.getGhostName().trim()
+                    : "Someone";
+        } else {
+            name = name.trim();
+        }
+        String college = (user.getCollege() != null && user.getCollege().getName() != null)
+                ? user.getCollege().getName().trim()
+                : "";
+        String section = (user.getPrimarySection() != null && user.getPrimarySection().getName() != null)
+                ? user.getPrimarySection().getName().trim()
+                : "";
+        if (!college.isEmpty() && !section.isEmpty()) {
+            return name + " (" + college + " • " + section + ")";
+        } else if (!college.isEmpty()) {
+            return name + " (" + college + ")";
+        } else if (!section.isEmpty()) {
+            return name + " (" + section + ")";
+        }
+        return name;
+    }
+
+    public static String cleanCommentSnippet(String content) {
+        if (content == null || content.isBlank()) {
+            return "";
+        }
+        String text = content.trim();
+        if (text.startsWith("[DIRECT|")) {
+            int end = text.indexOf(']');
+            if (end != -1) text = text.substring(end + 1).trim();
+        } else if (text.startsWith("[DIRECT]")) {
+            text = text.substring(8).trim();
+        }
+        text = text.replaceAll("\\[REPLY:\\d+]", "").trim();
+        return truncate(text.replaceAll("\\s+", " "), 90);
+    }
+
+    public static String describeMessageTarget(String content, String messageType) {
+        String type = messageType != null ? messageType.trim().toUpperCase() : "TEXT";
+        if ("VIDEO".equals(type)) return "your video";
+        if ("IMAGE".equals(type)) return "your photo";
+        if ("AUDIO".equals(type) || "VOICE".equals(type)) return "your voice note";
+        if ("POST_SHARE".equals(type) || (content != null && content.contains("[POST_SHARE]"))) {
+            return "your shared post";
+        }
+        return "your message";
     }
 
     public static String cleanPostSnippet(String content) {

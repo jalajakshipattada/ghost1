@@ -232,6 +232,16 @@ public class RallyMatchmakingService {
         collegeBranchPoints.putIfAbsent(collegeId, new ConcurrentHashMap<>());
         collegeBranchWins.putIfAbsent(collegeId, new ConcurrentHashMap<>());
 
+        String prevTopBranch = null;
+        if (notificationService != null && points > 0) {
+            try {
+                LeaderboardResponse beforeBoard = getLeaderboard(collegeId);
+                if (beforeBoard.getStandings() != null && !beforeBoard.getStandings().isEmpty()) {
+                    prevTopBranch = beforeBoard.getStandings().get(0).getBranch();
+                }
+            } catch (Exception ignored) {}
+        }
+
         int totalBranchPoints = 0;
         Optional<Section> secOpt = sectionRepository.findByCollegeIdAndNameIgnoreCase(collegeId, branch);
         if (secOpt.isPresent()) {
@@ -296,8 +306,23 @@ public class RallyMatchmakingService {
         broadcastLeaderboard(collegeId);
 
         if (notificationService != null && points > 0) {
+            String topBranch = branch;
+            int topPoints = totalBranchPoints;
+            boolean topChanged = false;
+            try {
+                LeaderboardResponse afterBoard = getLeaderboard(collegeId);
+                if (afterBoard.getStandings() != null && !afterBoard.getStandings().isEmpty()) {
+                    BranchStanding leader = afterBoard.getStandings().get(0);
+                    if (leader.getBranch() != null && !leader.getBranch().isBlank()) {
+                        topBranch = leader.getBranch();
+                        topPoints = leader.getPoints();
+                        topChanged = prevTopBranch != null && !topBranch.equalsIgnoreCase(prevTopBranch);
+                    }
+                }
+            } catch (Exception ignored) {}
             notificationService.notifyRallySectionPoints(
-                    collegeId, branch, points, rank, event.getPlayerName(), totalBranchPoints);
+                    collegeId, branch, points, rank, event.getPlayerName(), totalBranchPoints,
+                    topBranch, topPoints, topChanged);
         }
 
         log.info("[Rally] Race finish: #{} {} ({}) +{} pts! Total for {}: {}",

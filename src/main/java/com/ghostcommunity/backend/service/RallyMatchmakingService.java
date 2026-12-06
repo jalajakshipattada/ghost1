@@ -38,7 +38,7 @@ public class RallyMatchmakingService {
 
     private static final int MIN_PLAYERS_TO_START = 2;
     private static final int MAX_PLAYERS_PER_ROOM = 10;
-    private static final int COUNTDOWN_SECONDS = 5;
+    private static final int COUNTDOWN_SECONDS = 20;
     private static final int[] TOP_3_POINTS = {5, 3, 1};
 
     public static int calculatePointsForRank(int rank) {
@@ -389,13 +389,16 @@ public class RallyMatchmakingService {
             msg = "Race Completed";
         }
 
+        List<PlayerInfo> orderedPlayers = new ArrayList<>(room.players.values());
+        orderedPlayers.sort(Comparator.comparingInt(PlayerInfo::getGridSlot));
+
         return RoomState.builder()
                 .roomId(room.roomId)
                 .collegeId(room.collegeId)
                 .status(room.status)
                 .countdown(room.countdown)
-                .playerCount(room.players.size())
-                .players(new ArrayList<>(room.players.values()))
+                .playerCount(orderedPlayers.size())
+                .players(orderedPlayers)
                 .message(msg)
                 .build();
     }

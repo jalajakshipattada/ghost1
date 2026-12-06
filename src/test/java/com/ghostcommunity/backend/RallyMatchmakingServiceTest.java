@@ -189,7 +189,10 @@ class RallyMatchmakingServiceTest {
                 JoinRequest.builder().playerId("102").playerName("Chirag").branch("ECE").collegeId(1L).build());
         assertEquals(r1.getRoomId(), r2.getRoomId());
         assertEquals("COUNTDOWN", r2.getStatus());
+        assertEquals(20, r2.getCountdown());
         assertEquals(2, r2.getPlayerCount());
+        assertEquals("Varun", r2.getPlayers().get(0).getPlayerName());
+        assertEquals("Chirag", r2.getPlayers().get(1).getPlayerName());
 
         // Player 2 leaves before launch -> room reverts to WAITING
         rallyService.leaveRoom(1L, r1.getRoomId(), "102");

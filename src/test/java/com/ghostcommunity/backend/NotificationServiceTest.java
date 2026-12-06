@@ -227,6 +227,7 @@ class NotificationServiceTest {
         ResponseEntity<?> regResp = notificationController.registerFcmToken(Map.of("token", "fcm_abc_123"));
         assertEquals(HttpStatus.OK, regResp.getStatusCode());
         assertEquals("fcm_abc_123", alice.getFcmToken());
+        verify(userRepository).clearTokenFromOtherUsers("fcm_abc_123", 101L);
         verify(userRepository).save(alice);
 
         AppNotification item = AppNotification.builder()

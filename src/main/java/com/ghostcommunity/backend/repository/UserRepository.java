@@ -69,4 +69,9 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("SELECT u FROM User u WHERE u.primarySection.id = :sectionId AND u.id <> :excludeUserId AND " +
            "(u.status IS NULL OR (u.status != com.ghostcommunity.backend.model.UserStatus.SUSPENDED AND u.status != com.ghostcommunity.backend.model.UserStatus.BANNED))")
     List<User> findActiveSectionRecipients(@Param("sectionId") Long sectionId, @Param("excludeUserId") Long excludeUserId);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("UPDATE User u SET u.fcmToken = null WHERE u.fcmToken = :token AND u.id <> :userId")
+    int clearTokenFromOtherUsers(@Param("token") String token, @Param("userId") Long userId);
 }

@@ -393,6 +393,10 @@ public class NotificationService {
             saved = entities;
         }
 
+        String eventKey = type + ":" + (targetId != null ? targetId : "0") + ":" + System.nanoTime();
+        Map<String, String> fcmData = new HashMap<>(data != null ? data : Collections.emptyMap());
+        fcmData.put("eventKey", eventKey);
+
         // Broadcast real-time STOMP notification for connected foreground clients
         for (AppNotification n : saved) {
             if (n.getRecipient() == null || n.getRecipient().getId() == null) {
@@ -400,6 +404,7 @@ public class NotificationService {
             }
             Map<String, Object> wsPayload = new HashMap<>();
             wsPayload.put("id", n.getId());
+            wsPayload.put("eventKey", eventKey);
             wsPayload.put("type", n.getType());
             wsPayload.put("title", n.getTitle());
             wsPayload.put("body", n.getBody());
@@ -415,10 +420,10 @@ public class NotificationService {
             }
         }
 
-        sendFcmMulticast(uniqueRecipients.values(), safeTitle, safeBody, data);
+        sendFcmMulticast(uniqueRecipients.values(), safeTitle, safeBody, fcmData, eventKey);
     }
 
-    private void sendFcmMulticast(Collection<User> recipients, String title, String body, Map<String, String> data) {
+    private void sendFcmMulticast(Collection<User> recipients, String title, String body, Map<String, String> data, String tagKey) {
         if (firebaseApp == null) {
             return;
         }
@@ -447,6 +452,7 @@ public class NotificationService {
                             .setPriority(AndroidConfig.Priority.HIGH)
                             .setNotification(AndroidNotification.builder()
                                     .setChannelId(ANDROID_CHANNEL_ID)
+                                    .setTag(tagKey)
                                     .setDefaultSound(true)
                                     .build())
                             .build())

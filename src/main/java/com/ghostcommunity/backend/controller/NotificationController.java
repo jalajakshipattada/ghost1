@@ -38,7 +38,9 @@ public class NotificationController {
         if (token == null || token.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("message", "FCM token is required"));
         }
-        user.setFcmToken(token.trim());
+        String cleanToken = token.trim();
+        userRepository.clearTokenFromOtherUsers(cleanToken, user.getId());
+        user.setFcmToken(cleanToken);
         userRepository.save(user);
         return ResponseEntity.ok(Map.of("status", "registered"));
     }

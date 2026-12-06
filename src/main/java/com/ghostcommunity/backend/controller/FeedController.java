@@ -772,7 +772,7 @@ public class FeedController {
                 .map(p -> formatPostMap(p, user))
                 .collect(Collectors.toList());
 
-        // 2. Search cross-college real users (strictly by realName/ghostName/college/section across ANY college, Instagram-style)
+        // 2. Search cross-college real users (strictly by realName/college/section — never match or expose secret ghostName)
         LinkedHashSet<User> matchedUsers = new LinkedHashSet<>();
         matchedUsers.addAll(userRepository.searchAllByRealName(q));
         if (tokens.length > 1) {
@@ -788,7 +788,6 @@ public class FeedController {
                     Map<String, Object> m = new HashMap<>();
                     m.put("id", u.getId());
                     m.put("realName", u.getRealName() != null ? u.getRealName() : "Student");
-                    m.put("ghostName", u.getGhostName() != null ? u.getGhostName() : "Ghost");
                     m.put("collegeName", u.getCollege() != null ? u.getCollege().getName() : "Campus Member");
                     m.put("collegeId", u.getCollege() != null ? u.getCollege().getId() : null);
                     m.put("profileImageUrl", u.getProfileImageUrl() != null ? u.getProfileImageUrl() : "");

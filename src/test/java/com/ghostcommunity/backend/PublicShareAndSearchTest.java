@@ -5,14 +5,17 @@ import com.ghostcommunity.backend.model.College;
 import com.ghostcommunity.backend.model.Post;
 import com.ghostcommunity.backend.model.User;
 import com.ghostcommunity.backend.repository.PostRepository;
+import com.ghostcommunity.backend.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
+import java.lang.reflect.Method;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -127,5 +130,20 @@ class PublicShareAndSearchTest {
         assertFalse(html.contains("Hidden Person"));
         assertTrue(html.contains("MysticPhantom"));
         assertTrue(html.contains("Anyone study for the exam tomorrow?"));
+    }
+
+    @Test
+    void testSearchQueriesNeverLinkGhostNamesToRealProfilesOrDirectPosts() throws NoSuchMethodException {
+        Method userSearch = UserRepository.class.getMethod("searchAllByRealName", String.class);
+        String userQuery = userSearch.getAnnotation(Query.class).value();
+        assertFalse(userQuery.contains("ghostName"),
+                "Real-name people search must never match secret ghostName");
+
+        Method postSearch = PostRepository.class.getMethod("searchAllByQuery", String.class, org.springframework.data.domain.Pageable.class);
+        String postQuery = postSearch.getAnnotation(Query.class).value();
+        assertTrue(postQuery.contains("NOT LIKE '[DIRECT%'"),
+                "GhostName post search must be restricted to anonymous posts");
+        assertTrue(postQuery.contains("LIKE '[DIRECT%' AND LOWER(COALESCE(p.author.realName"),
+                "RealName post search must be restricted to direct posts");
     }
 }

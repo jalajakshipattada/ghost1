@@ -46,16 +46,13 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     @Query("SELECT u FROM User u LEFT JOIN FETCH u.college LEFT JOIN FETCH u.primarySection WHERE " +
            "(LOWER(COALESCE(u.realName, '')) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
-           "LOWER(COALESCE(u.ghostName, '')) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
            "LOWER(COALESCE(u.college.name, '')) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
            "LOWER(COALESCE(u.primarySection.name, '')) LIKE LOWER(CONCAT('%', :query, '%'))) AND " +
            "(u.status IS NULL OR (u.status != com.ghostcommunity.backend.model.UserStatus.SUSPENDED AND u.status != com.ghostcommunity.backend.model.UserStatus.BANNED)) " +
            "ORDER BY CASE " +
            "WHEN LOWER(COALESCE(u.realName, '')) = LOWER(:query) THEN 0 " +
-           "WHEN LOWER(COALESCE(u.ghostName, '')) = LOWER(:query) THEN 1 " +
-           "WHEN LOWER(COALESCE(u.realName, '')) LIKE LOWER(CONCAT(:query, '%')) THEN 2 " +
-           "WHEN LOWER(COALESCE(u.ghostName, '')) LIKE LOWER(CONCAT(:query, '%')) THEN 3 " +
-           "ELSE 4 END, u.realName ASC")
+           "WHEN LOWER(COALESCE(u.realName, '')) LIKE LOWER(CONCAT(:query, '%')) THEN 1 " +
+           "ELSE 2 END, u.realName ASC")
     List<User> searchAllByRealName(@Param("query") String query);
 
     @Query("SELECT u FROM User u WHERE u.college.id = :collegeId AND u.id <> :excludeUserId AND " +

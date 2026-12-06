@@ -23,8 +23,8 @@ public interface PostRepository extends JpaRepository<Post, Long> {
 
     @Query("SELECT p FROM Post p WHERE (p.college.id = :collegeId OR p.college IS NULL) AND " +
            "(LOWER(COALESCE(p.content, '')) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
-           "LOWER(COALESCE(p.author.ghostName, '')) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
-           "LOWER(COALESCE(p.author.realName, '')) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
+           "((p.content IS NULL OR p.content NOT LIKE '[DIRECT%') AND LOWER(COALESCE(p.author.ghostName, '')) LIKE LOWER(CONCAT('%', :query, '%'))) OR " +
+           "(p.content LIKE '[DIRECT%' AND LOWER(COALESCE(p.author.realName, '')) LIKE LOWER(CONCAT('%', :query, '%'))) OR " +
            "LOWER(COALESCE(p.college.name, '')) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
            "LOWER(COALESCE(p.author.college.name, '')) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
            "LOWER(COALESCE(p.author.primarySection.name, '')) LIKE LOWER(CONCAT('%', :query, '%'))) " +
@@ -33,8 +33,8 @@ public interface PostRepository extends JpaRepository<Post, Long> {
 
     @Query("SELECT p FROM Post p WHERE " +
            "(LOWER(COALESCE(p.content, '')) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
-           "LOWER(COALESCE(p.author.ghostName, '')) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
-           "LOWER(COALESCE(p.author.realName, '')) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
+           "((p.content IS NULL OR p.content NOT LIKE '[DIRECT%') AND LOWER(COALESCE(p.author.ghostName, '')) LIKE LOWER(CONCAT('%', :query, '%'))) OR " +
+           "(p.content LIKE '[DIRECT%' AND LOWER(COALESCE(p.author.realName, '')) LIKE LOWER(CONCAT('%', :query, '%'))) OR " +
            "LOWER(COALESCE(p.college.name, '')) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
            "LOWER(COALESCE(p.author.college.name, '')) LIKE LOWER(CONCAT('%', :query, '%')) OR " +
            "LOWER(COALESCE(p.author.primarySection.name, '')) LIKE LOWER(CONCAT('%', :query, '%'))) " +

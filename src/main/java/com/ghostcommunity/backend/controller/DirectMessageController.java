@@ -36,6 +36,7 @@ public class DirectMessageController {
         String partnerSection,
         String partnerGender,
         String lastMessage,
+        String lastMessageType,
         java.time.LocalDateTime lastMessageTime,
         String chatMode,
         long unreadCount
@@ -113,6 +114,7 @@ public class DirectMessageController {
                     partner.getPrimarySection() != null ? partner.getPrimarySection().getName() : "",
                     partner.getGender(),
                     m.getContent(),
+                    m.getMessageType(),
                     m.getCreatedAt(),
                     m.getChatMode(),
                     unread

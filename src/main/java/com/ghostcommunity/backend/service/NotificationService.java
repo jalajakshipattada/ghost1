@@ -179,6 +179,35 @@ public class NotificationService {
     }
 
     @Async
+    public void notifyRallySoloStarted(
+            Long collegeId,
+            Long actorUserId,
+            String playerName,
+            String branchName) {
+        if (collegeId == null || actorUserId == null) {
+            return;
+        }
+        List<User> recipients = userRepository.findActiveCollegeRecipients(collegeId, actorUserId);
+        if (recipients == null || recipients.isEmpty()) {
+            return;
+        }
+        String driver = (playerName != null && !playerName.isBlank()) ? playerName.trim() : "A classmate";
+        String cleanBranch = (branchName != null && !branchName.isBlank()) ? branchName.trim() : "";
+        String fromPart = !cleanBranch.isEmpty() ? (driver + " from " + cleanBranch) : driver;
+
+        String title = "\uD83C\uDFCE\uFE0F " + fromPart + " is playing Solo in Rally 3D!";
+        String body = fromPart + " is racing right now — catch up with them & play Rally 3D!";
+
+        Map<String, String> data = new HashMap<>();
+        data.put("type", "RALLY_SOLO");
+        data.put("targetId", String.valueOf(collegeId));
+        data.put("branch", cleanBranch);
+        data.put("playerName", driver);
+
+        deliverToUsers(recipients, "RALLY_SOLO", title, body, String.valueOf(collegeId), null, driver, data);
+    }
+
+    @Async
     public void notifyDirectMessage(Long senderId, Long receiverId, String senderDisplayName, String chatMode, String messageContent, String messageType) {
         if (senderId == null || receiverId == null || senderId.equals(receiverId)) {
             return;

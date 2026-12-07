@@ -38,10 +38,12 @@ public class RallyMatchmakingService {
     private final ConcurrentHashMap<Long, ConcurrentHashMap<String, AtomicInteger>> collegeBranchPoints = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, ConcurrentHashMap<String, AtomicInteger>> collegeBranchWins = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, List<FinishEvent>> recentFinishes = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, Long> lastSoloNotifyAtMs = new ConcurrentHashMap<>();
 
     private static final int MIN_PLAYERS_TO_START = 2;
     private static final int MAX_PLAYERS_PER_ROOM = 10;
     private static final int COUNTDOWN_SECONDS = 20;
+    private static final long SOLO_NOTIFY_COOLDOWN_MS = 5 * 60 * 1000L;
     private static final int[] TOP_3_POINTS = {5, 3, 1};
 
     public static int calculatePointsForRank(int rank) {
@@ -195,8 +197,9 @@ public class RallyMatchmakingService {
                 ? rooms.get(event.getRoomId())
                 : null;
 
+        boolean isMultiplayerRace = !event.isSolo() && room != null && room.players.size() >= MIN_PLAYERS_TO_START;
         int rank;
-        if (room != null && room.players.size() >= MIN_PLAYERS_TO_START) {
+        if (isMultiplayerRace) {
             // Prevent duplicate finish submissions by the same player in the same multiplayer room
             if (event.getPlayerId() != null && !event.getPlayerId().isBlank()) {
                 for (FinishEvent existing : room.finishes) {
@@ -211,7 +214,7 @@ public class RallyMatchmakingService {
                 room.status = "FINISHED";
             }
         } else {
-            // Single-player / AI-bot room: respect reported finish position against bots
+            // Solo practice / non-multiplayer: keep finish position for UI display, award 0 leaderboard points
             rank = event.getRank() > 0 ? event.getRank() : 1;
             if (room != null) {
                 room.finishes.add(event);
@@ -221,8 +224,8 @@ public class RallyMatchmakingService {
 
         event.setRank(rank);
 
-        // Top 3 only: 1st = 5 pts, 2nd = 3 pts, 3rd = 1 pt, 4th+ = 0 pts (unlimited cumulative)
-        int points = calculatePointsForRank(rank);
+        // Top 3 only earn points in actual Multiplayer (2+ real players); Solo earns 0 points
+        int points = isMultiplayerRace ? calculatePointsForRank(rank) : 0;
         event.setPointsAwarded(points);
 
         String branch = (event.getBranch() != null && !event.getBranch().isBlank())
@@ -329,6 +332,20 @@ public class RallyMatchmakingService {
                 rank, event.getPlayerName(), branch, points, branch, totalBranchPoints);
 
         return event;
+    }
+
+    public boolean notifySoloStarted(Long collegeId, Long actorUserId, String playerName, String branchName) {
+        if (notificationService == null || collegeId == null || actorUserId == null) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        Long prev = lastSoloNotifyAtMs.get(actorUserId);
+        if (prev != null && (now - prev) < SOLO_NOTIFY_COOLDOWN_MS) {
+            return false;
+        }
+        lastSoloNotifyAtMs.put(actorUserId, now);
+        notificationService.notifyRallySoloStarted(collegeId, actorUserId, playerName, branchName);
+        return true;
     }
 
     public LeaderboardResponse getLeaderboard(Long collegeId) {

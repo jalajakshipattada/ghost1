@@ -6,6 +6,7 @@ import com.ghostcommunity.backend.model.User;
 import com.ghostcommunity.backend.payload.RallyPayload.*;
 import com.ghostcommunity.backend.repository.SectionRepository;
 import com.ghostcommunity.backend.repository.UserRepository;
+import com.ghostcommunity.backend.service.NotificationService;
 import com.ghostcommunity.backend.service.RallyMatchmakingService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Optional;
@@ -32,6 +34,9 @@ class RallyMatchmakingServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock
+    private NotificationService notificationService;
+
     @InjectMocks
     private RallyMatchmakingService rallyService;
 
@@ -43,6 +48,7 @@ class RallyMatchmakingServiceTest {
     @BeforeEach
     void setUp() {
         MockitoAnnotations.openMocks(this);
+        ReflectionTestUtils.setField(rallyService, "notificationService", notificationService);
         college = College.builder().id(1L).name("Canara Engineering College").build();
         cse1 = Section.builder().id(10L).name("CSE-1").chip("CSE").college(college).rallyPoints(0).rallyWins(0).build();
         ece = Section.builder().id(11L).name("ECE").chip("ECE").college(college).rallyPoints(0).rallyWins(0).build();
@@ -115,10 +121,12 @@ class RallyMatchmakingServiceTest {
     void testUnlimitedPointsAccumulationBeyondHundred() {
         cse1.setRallyPoints(98);
         RoomState r = rallyService.joinOrCreateRoom(
-                JoinRequest.builder().playerId("solo1").playerName("Varun").branch("CSE-1").collegeId(1L).build());
+                JoinRequest.builder().playerId("mp1").playerName("Varun").branch("CSE-1").collegeId(1L).build());
+        rallyService.joinOrCreateRoom(
+                JoinRequest.builder().playerId("mp2").playerName("Chirag").branch("ECE").collegeId(1L).build());
 
         FinishEvent win = rallyService.recordFinish(
-                FinishEvent.builder().playerId("solo1").playerName("Varun").branch("CSE-1").collegeId(1L).roomId(r.getRoomId()).rank(1).build());
+                FinishEvent.builder().playerId("mp1").playerName("Varun").branch("CSE-1").collegeId(1L).roomId(r.getRoomId()).rank(1).build());
 
         assertEquals(5, win.getPointsAwarded());
         assertEquals(103, cse1.getRallyPoints());
@@ -150,28 +158,30 @@ class RallyMatchmakingServiceTest {
     }
 
     @Test
-    void testSoloRoomRespectsClientRankForTopThreeAndPersistsUserWarPoints() {
+    void testSoloRaceAwardsZeroPointsAndDoesNotPersistWarPoints() {
         User varun = User.builder().id(5L).realName("Varun").ghostName("ShadowFox").college(college).primarySection(cse1).warPoints(100).build();
         when(userRepository.findByGhostNameAndCollegeId("Varun", 1L)).thenReturn(Optional.empty());
         when(userRepository.findByCollegeId(1L)).thenReturn(List.of(varun));
 
-        RoomState r = rallyService.joinOrCreateRoom(
-                JoinRequest.builder().playerId("Varun").playerName("Varun").branch("CSE-1").collegeId(1L).build());
+        // 1st in solo practice -> 0 pts, no branch or war points added
+        FinishEvent soloWin = rallyService.recordFinish(
+                FinishEvent.builder().playerId("Varun").playerName("Varun").branch("CSE-1").collegeId(1L).rank(1).solo(true).build());
+        assertEquals(1, soloWin.getRank());
+        assertEquals(0, soloWin.getPointsAwarded());
+        assertEquals(0, cse1.getRallyPoints());
+        assertEquals(0, cse1.getRallyWins());
+        assertEquals(100, varun.getWarPoints());
+        verify(notificationService, never()).notifyRallySectionPoints(any(), any(), anyInt(), anyInt(), any(), anyInt(), any(), anyInt(), anyBoolean());
+    }
 
-        // Finished 2nd against AI bots -> +3 pts
-        FinishEvent second = rallyService.recordFinish(
-                FinishEvent.builder().playerId("Varun").playerName("Varun").branch("CSE-1").collegeId(1L).roomId(r.getRoomId()).rank(2).build());
-        assertEquals(2, second.getRank());
-        assertEquals(3, second.getPointsAwarded());
-        assertEquals(3, cse1.getRallyPoints());
-        assertEquals(103, varun.getWarPoints());
+    @Test
+    void testSoloStartedNotifiesCollegeWithCooldown() {
+        assertTrue(rallyService.notifySoloStarted(1L, 5L, "Chirag", "CSD"));
+        verify(notificationService, times(1)).notifyRallySoloStarted(1L, 5L, "Chirag", "CSD");
 
-        // Finished 4th against AI bots -> 0 pts
-        FinishEvent fourth = rallyService.recordFinish(
-                FinishEvent.builder().playerId("Varun").playerName("Varun").branch("CSE-1").collegeId(1L).roomId(r.getRoomId()).rank(4).build());
-        assertEquals(4, fourth.getRank());
-        assertEquals(0, fourth.getPointsAwarded());
-        assertEquals(3, cse1.getRallyPoints());
+        // Immediate repeat call by same user hits cooldown
+        assertFalse(rallyService.notifySoloStarted(1L, 5L, "Chirag", "CSD"));
+        verify(notificationService, times(1)).notifyRallySoloStarted(1L, 5L, "Chirag", "CSD");
     }
 
     @Test

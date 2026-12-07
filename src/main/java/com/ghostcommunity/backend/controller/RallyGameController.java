@@ -110,6 +110,36 @@ public class RallyGameController {
         return ResponseEntity.ok(java.util.Map.of("success", true));
     }
 
+    @PostMapping("/api/rally/solo-started")
+    public ResponseEntity<?> notifySoloStarted(@RequestBody(required = false) java.util.Map<String, Object> body) {
+        Long collegeId = null;
+        Long actorUserId = null;
+        String playerName = body != null && body.get("playerName") != null ? body.get("playerName").toString() : null;
+        String branch = body != null && body.get("branch") != null ? body.get("branch").toString() : null;
+        try {
+            Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+            if (authentication != null && authentication.getPrincipal() instanceof UserDetailsImpl userDetails) {
+                User user = userRepository.findByIdWithSectionAndCollege(userDetails.getId()).orElse(null);
+                if (user != null) {
+                    actorUserId = user.getId();
+                    if (user.getCollege() != null) {
+                        collegeId = user.getCollege().getId();
+                    }
+                    if (user.getPrimarySection() != null) {
+                        branch = user.getPrimarySection().getName();
+                    }
+                    if (user.getRealName() != null && !user.getRealName().isBlank() && !user.getRealName().equalsIgnoreCase("Student")) {
+                        playerName = user.getRealName().trim();
+                    } else if (user.getGhostName() != null && !user.getGhostName().isBlank()) {
+                        playerName = user.getGhostName().trim();
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        boolean notified = matchmakingService.notifySoloStarted(collegeId, actorUserId, playerName, branch);
+        return ResponseEntity.ok(java.util.Map.of("notified", notified));
+    }
+
     @PostMapping("/api/rally/finish")
     public ResponseEntity<FinishEvent> restFinishRace(@RequestBody FinishEvent finishEvent) {
         try {

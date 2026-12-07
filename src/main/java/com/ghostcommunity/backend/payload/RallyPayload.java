@@ -81,6 +81,7 @@ public class RallyPayload {
         private long lapTimeMs;
         private String formattedTime;
         private int pointsAwarded;
+        private boolean solo;
     }
 
     @Data

@@ -232,6 +232,7 @@
       <button class="tab-btn" onclick="switchTab('collegesTab', this)">🏛️ Colleges & Sections</button>
       <button class="tab-btn" onclick="switchTab('broadcastTab', this)">📢 Broadcast & Ads</button>
       <button class="tab-btn" onclick="switchTab('usersTab', this)">👥 User Directory</button>
+      <button class="tab-btn" onclick="switchTab('requestsTab', this)">📩 Requests (<span id="reqCountBadge">0</span>)</button>
     </div>
 
     <!-- TAB 1: REPORTS -->
@@ -384,6 +385,28 @@
         </tbody>
       </table>
     </div>
+
+    <!-- TAB 5: REQUESTS -->
+    <div id="requestsTab" class="tab-content">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+        <h3 style="font-size: 16px;">Requested Colleges / Groups / Institutes & Sections</h3>
+        <button class="btn-sm" style="background: var(--card-bg); border: 1px solid var(--border); color: #fff;" onclick="loadCollegeRequests()">🔄 Refresh</button>
+      </div>
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Requester Email</th>
+            <th>College / Group / Institute</th>
+            <th>Requested Section</th>
+            <th>Submitted At</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="requestsTbody">
+          <tr><td colspan="5" style="text-align: center;">Loading requests...</td></tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 
   <script>
@@ -486,6 +509,8 @@
       if (tabId === 'broadcastTab') {
         loadBroadcastPosts();
         populateBroadcastColleges();
+      } else if (tabId === 'requestsTab') {
+        loadCollegeRequests();
       }
     }
 
@@ -495,6 +520,7 @@
       loadColleges();
       loadUsers();
       loadBroadcastPosts();
+      loadCollegeRequests();
     }
 
     async function loadStats() {
@@ -1162,6 +1188,59 @@
         }
       } catch (err) {
         alert('Error deleting user: ' + err.message);
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
+    }
+
+    async function loadCollegeRequests() {
+      const tbody = document.getElementById('requestsTbody');
+      const badge = document.getElementById('reqCountBadge');
+      if (!tbody) return;
+      try {
+        const res = await fetch('/api/admin/college-requests', { headers: { 'Authorization': 'Bearer ' + token } });
+        if (!res.ok) return;
+        const rows = await res.json();
+        if (badge) badge.innerText = rows.length;
+        if (!rows.length) {
+          tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--muted);">No college / section requests yet.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = rows.map(r => `
+          <tr>
+            <td><strong>${escapeHtml(r.email)}</strong></td>
+            <td style="color: #22d3ee; font-weight: 600;">${escapeHtml(r.collegeName)}</td>
+            <td><span class="pill" style="background: rgba(168,85,247,0.2); color: #d8b4fe;">${escapeHtml(r.sectionName)}</span></td>
+            <td style="color: var(--muted); font-size: 12px;">${r.createdAt ? new Date(r.createdAt).toLocaleString() : ''}</td>
+            <td>
+              <div style="display: flex; gap: 6px; align-items: center;">
+                <button class="btn-sm" style="background: rgba(6,182,212,0.2); color: #22d3ee; border: 1px solid rgba(6,182,212,0.4);" onclick="copyReqEmail('${escapeHtml(r.email)}')">📋 Copy Email</button>
+                <button class="btn-sm" style="background: rgba(239,68,68,0.18); color: #f87171; border: 1px solid rgba(239,68,68,0.3);" onclick="deleteCollegeRequest(${r.id})">✕ Clear</button>
+              </div>
+            </td>
+          </tr>
+        `).join('');
+      } catch (e) {}
+    }
+
+    function copyReqEmail(email) {
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(email).then(() => alert('Copied email: ' + email)).catch(() => prompt('Copy email:', email));
+      } else {
+        prompt('Copy email:', email);
+      }
+    }
+
+    async function deleteCollegeRequest(id) {
+      if (!confirm('Remove this request from the queue?')) return;
+      const res = await fetch('/api/admin/college-requests/' + id, {
+        method: 'DELETE',
+        headers: { 'Authorization': 'Bearer ' + token }
+      });
+      if (res.ok) {
+        loadCollegeRequests();
       }
     }
   </script>

@@ -36,6 +36,7 @@ class AdminDeleteUserAccountTest {
     @Mock private SectionReadRepository sectionReadRepository;
     @Mock private MessageReactionRepository messageReactionRepository;
     @Mock private PostRepository postRepository;
+    @Mock private CollegeRequestRepository collegeRequestRepository;
     @Mock private SimpMessagingTemplate messagingTemplate;
     @Mock private JwtUtils jwtUtils;
     @Mock private JdbcTemplate jdbcTemplate;
@@ -62,6 +63,7 @@ class AdminDeleteUserAccountTest {
                 sectionReadRepository,
                 messageReactionRepository,
                 postRepository,
+                collegeRequestRepository,
                 messagingTemplate,
                 jwtUtils,
                 jdbcTemplate

@@ -61,6 +61,9 @@ class ReportModerationTest {
     private MessageReactionRepository messageReactionRepository;
 
     @Mock
+    private CollegeRequestRepository collegeRequestRepository;
+
+    @Mock
     private SimpMessagingTemplate messagingTemplate;
 
     @Mock
@@ -99,6 +102,7 @@ class ReportModerationTest {
                 sectionReadRepository,
                 messageReactionRepository,
                 postRepository,
+                collegeRequestRepository,
                 messagingTemplate,
                 jwtUtils,
                 jdbcTemplate

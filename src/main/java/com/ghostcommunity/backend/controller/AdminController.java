@@ -37,6 +37,7 @@ public class AdminController {
     private final SectionReadRepository sectionReadRepository;
     private final MessageReactionRepository messageReactionRepository;
     private final PostRepository postRepository;
+    private final CollegeRequestRepository collegeRequestRepository;
     private final SimpMessagingTemplate messagingTemplate;
     private final JwtUtils jwtUtils;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
@@ -1123,5 +1124,31 @@ public class AdminController {
             messageRepository.delete(msg);
         });
         return ResponseEntity.ok(Map.of("message", "Message deleted successfully", "id", id));
+    }
+
+    // 11. List Requested Colleges / Groups / Institutes & Sections (shown in Admin Requests tab)
+    @GetMapping("/college-requests")
+    public ResponseEntity<?> getCollegeRequests() {
+        checkAdminAccess();
+        List<Map<String, Object>> payload = collegeRequestRepository.findAllByOrderByCreatedAtDesc().stream()
+                .map(r -> {
+                    Map<String, Object> m = new HashMap<>();
+                    m.put("id", r.getId());
+                    m.put("collegeName", r.getCollegeName());
+                    m.put("sectionName", r.getSectionName());
+                    m.put("email", r.getEmail());
+                    m.put("createdAt", r.getCreatedAt());
+                    return m;
+                })
+                .collect(Collectors.toList());
+        return ResponseEntity.ok(payload);
+    }
+
+    // 12. Remove a College Request after handling it manually
+    @DeleteMapping("/college-requests/{id}")
+    public ResponseEntity<?> deleteCollegeRequest(@PathVariable Long id) {
+        checkAdminAccess();
+        collegeRequestRepository.deleteById(id);
+        return ResponseEntity.ok(Map.of("message", "Request removed", "id", id));
     }
 }

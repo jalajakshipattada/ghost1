@@ -30,6 +30,7 @@ public class OnboardingController {
     private final com.ghostcommunity.backend.repository.MessageRepository messageRepository;
     private final com.ghostcommunity.backend.service.PresenceService presenceService;
     private final com.ghostcommunity.backend.repository.SectionReadRepository sectionReadRepository;
+    private final com.ghostcommunity.backend.repository.CollegeRequestRepository collegeRequestRepository;
 
     // Lightweight DTOs to send to the mobile app
     record CollegeDto(Long id, String name) {}
@@ -178,5 +179,36 @@ public class OnboardingController {
         presenceService.updateActivity(user.getId(), section.getId());
 
         return ResponseEntity.ok(new MessageResponse("Identity locked successfully! Welcome to Ghost Community."));
+    }
+
+    @PostMapping("/college-request")
+    public ResponseEntity<?> submitCollegeRequest(@RequestBody java.util.Map<String, String> body) {
+        String collegeName = body != null && body.get("collegeName") != null ? body.get("collegeName").trim() : "";
+        String sectionName = body != null && body.get("sectionName") != null ? body.get("sectionName").trim() : "";
+        String email = body != null && body.get("email") != null ? body.get("email").trim() : "";
+
+        if (collegeName.isEmpty() || sectionName.isEmpty() || email.isEmpty()) {
+            return ResponseEntity.badRequest().body(java.util.Map.of(
+                    "error", "College / Group / Institute, Section, and Email are all required."
+            ));
+        }
+        if (!email.contains("@") || !email.contains(".")) {
+            return ResponseEntity.badRequest().body(java.util.Map.of(
+                    "error", "Please enter a valid email address."
+            ));
+        }
+
+        com.ghostcommunity.backend.model.CollegeRequest saved = collegeRequestRepository.save(
+                com.ghostcommunity.backend.model.CollegeRequest.builder()
+                        .collegeName(collegeName)
+                        .sectionName(sectionName)
+                        .email(email)
+                        .build()
+        );
+
+        return ResponseEntity.ok(java.util.Map.of(
+                "id", saved.getId(),
+                "message", "Your College, Group, Institute, and Section will be available in 2 minutes. We will send an email once it is available."
+        ));
     }
 }

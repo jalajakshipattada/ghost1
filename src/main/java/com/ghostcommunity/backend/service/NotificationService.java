@@ -189,6 +189,7 @@ public class NotificationService {
         }
         List<User> recipients = userRepository.findActiveCollegeRecipients(collegeId, actorUserId);
         if (recipients == null || recipients.isEmpty()) {
+            log.info("[Push] Solo notify skipped: no active other users in college {}", collegeId);
             return;
         }
         String driver = (playerName != null && !playerName.isBlank()) ? playerName.trim() : "A classmate";
@@ -204,6 +205,8 @@ public class NotificationService {
         data.put("branch", cleanBranch);
         data.put("playerName", driver);
 
+        log.info("[Push] Sending RALLY_SOLO notification for {} to {} college users (collegeId={})",
+                fromPart, recipients.size(), collegeId);
         deliverToUsers(recipients, "RALLY_SOLO", title, body, String.valueOf(collegeId), null, driver, data);
     }
 

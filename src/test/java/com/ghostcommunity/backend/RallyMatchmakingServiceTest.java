@@ -171,6 +171,7 @@ class RallyMatchmakingServiceTest {
         assertEquals(0, cse1.getRallyPoints());
         assertEquals(0, cse1.getRallyWins());
         assertEquals(100, varun.getWarPoints());
+        assertTrue(rallyService.getLeaderboard(1L).getRecentFinishes().isEmpty());
         verify(notificationService, never()).notifyRallySectionPoints(any(), any(), anyInt(), anyInt(), any(), anyInt(), any(), anyInt(), anyBoolean());
     }
 

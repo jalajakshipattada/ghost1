@@ -43,7 +43,7 @@ public class RallyMatchmakingService {
     private static final int MIN_PLAYERS_TO_START = 2;
     private static final int MAX_PLAYERS_PER_ROOM = 10;
     private static final int COUNTDOWN_SECONDS = 20;
-    private static final long SOLO_NOTIFY_COOLDOWN_MS = 5 * 60 * 1000L;
+    private static final long SOLO_NOTIFY_COOLDOWN_MS = 30 * 1000L;
     private static final int[] TOP_3_POINTS = {5, 3, 1};
 
     public static int calculatePointsForRank(int rank) {
@@ -231,6 +231,13 @@ public class RallyMatchmakingService {
         String branch = (event.getBranch() != null && !event.getBranch().isBlank())
                 ? event.getBranch().trim()
                 : "CSE-1";
+        event.setBranch(branch);
+
+        if (!isMultiplayerRace) {
+            log.info("[Rally] Solo/non-multiplayer finish for {} ({}) rank #{}: 0 points awarded.",
+                    event.getPlayerName(), branch, rank);
+            return event;
+        }
 
         collegeBranchPoints.putIfAbsent(collegeId, new ConcurrentHashMap<>());
         collegeBranchWins.putIfAbsent(collegeId, new ConcurrentHashMap<>());

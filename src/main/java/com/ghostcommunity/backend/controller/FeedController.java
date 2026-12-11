@@ -378,8 +378,18 @@ public class FeedController {
     @PostMapping
     public ResponseEntity<?> createPost(@RequestBody Map<String, String> request) {
         User user = getCurrentUser();
-        String content = request.get("content");
-        if (content == null || content.trim().isEmpty()) {
+        String imageUrl = request.get("imageUrl");
+        String videoUrl = request.get("videoUrl");
+        boolean hasImage = imageUrl != null && !imageUrl.trim().isEmpty();
+        boolean hasVideo = videoUrl != null && !videoUrl.trim().isEmpty();
+        boolean hasMedia = hasImage || hasVideo;
+
+        String rawContent = request.get("content");
+        String content = rawContent != null ? rawContent.trim() : "";
+        String strippedText = content
+                .replaceAll("^\\[DIRECT(?:\\|[^\\]]*)?\\]\\s*", "")
+                .trim();
+        if (strippedText.isEmpty() && !hasMedia) {
             return ResponseEntity.badRequest().body("Content cannot be empty");
         }
         if (content.startsWith("[DIRECT") && user.getRealName() != null && !user.getRealName().isBlank() && !user.getRealName().equalsIgnoreCase("Student")) {
@@ -387,16 +397,14 @@ public class FeedController {
                 content = content.replaceFirst("\\[DIRECT(\\|Student)?\\]", "[DIRECT|" + user.getRealName().trim() + "]");
             }
         }
-        String imageUrl = request.get("imageUrl");
-        String videoUrl = request.get("videoUrl");
         String mediaType = request.get("mediaType");
         String actionUrl = request.get("actionUrl");
         Post post = Post.builder()
                 .author(user)
                 .college(user.getCollege())
                 .content(content)
-                .imageUrl(imageUrl != null && !imageUrl.trim().isEmpty() ? imageUrl.trim() : null)
-                .videoUrl(videoUrl != null && !videoUrl.trim().isEmpty() ? videoUrl.trim() : null)
+                .imageUrl(hasImage ? imageUrl.trim() : null)
+                .videoUrl(hasVideo ? videoUrl.trim() : null)
                 .mediaType(mediaType)
                 .actionUrl(actionUrl != null && !actionUrl.trim().isEmpty() ? actionUrl.trim() : null)
                 .build();
@@ -440,7 +448,10 @@ public class FeedController {
                     post.getId(),
                     post.getAuthor().getId(),
                     user.getId(),
-                    post.getContent());
+                    post.getContent(),
+                    post.getMediaType(),
+                    post.getVideoUrl() != null && !post.getVideoUrl().isBlank(),
+                    post.getImageUrl() != null && !post.getImageUrl().isBlank());
         }
 
         Map<String, Object> res = new HashMap<>();
@@ -524,6 +535,15 @@ public class FeedController {
             } catch (Exception ignored) {}
         }
 
+        Comment replyToComment = parentComment;
+        Object replyToObj = request.get("replyToCommentId");
+        if (replyToObj != null) {
+            try {
+                Long rId = Long.parseLong(replyToObj.toString());
+                replyToComment = commentRepository.findById(rId).orElse(parentComment);
+            } catch (Exception ignored) {}
+        }
+
         Comment comment = Comment.builder()
                 .post(post)
                 .author(user)
@@ -532,14 +552,45 @@ public class FeedController {
                 .build();
         commentRepository.save(comment);
 
-        if (notificationService != null
-                && post.getAuthor() != null && !post.getAuthor().getId().equals(user.getId())) {
-            notificationService.notifyPostComment(
-                    post.getId(),
-                    post.getAuthor().getId(),
-                    user.getId(),
-                    content,
-                    post.getContent());
+        if (notificationService != null) {
+            Set<Long> notifiedAuthorIds = new HashSet<>();
+
+            if (post.getAuthor() != null && !post.getAuthor().getId().equals(user.getId())) {
+                notificationService.notifyPostComment(
+                        post.getId(),
+                        post.getAuthor().getId(),
+                        user.getId(),
+                        content,
+                        post.getContent(),
+                        post.getMediaType(),
+                        post.getVideoUrl() != null && !post.getVideoUrl().isBlank(),
+                        post.getImageUrl() != null && !post.getImageUrl().isBlank());
+                notifiedAuthorIds.add(post.getAuthor().getId());
+            }
+
+            if (replyToComment != null && replyToComment.getAuthor() != null) {
+                Long replyAuthorId = replyToComment.getAuthor().getId();
+                if (!replyAuthorId.equals(user.getId()) && notifiedAuthorIds.add(replyAuthorId)) {
+                    notificationService.notifyCommentReply(
+                            post.getId(),
+                            replyAuthorId,
+                            user.getId(),
+                            content,
+                            replyToComment.getContent());
+                }
+            }
+
+            if (parentComment != null && parentComment.getAuthor() != null) {
+                Long parentAuthorId = parentComment.getAuthor().getId();
+                if (!parentAuthorId.equals(user.getId()) && notifiedAuthorIds.add(parentAuthorId)) {
+                    notificationService.notifyCommentReply(
+                            post.getId(),
+                            parentAuthorId,
+                            user.getId(),
+                            content,
+                            parentComment.getContent());
+                }
+            }
         }
 
         return ResponseEntity.ok("Comment added successfully");
@@ -550,10 +601,25 @@ public class FeedController {
         User user = getCurrentUser();
         Comment comment = commentRepository.findById(commentId).orElseThrow();
 
-        commentLikeRepository.findByCommentIdAndUserId(commentId, user.getId()).ifPresentOrElse(
-                commentLikeRepository::delete,
-                () -> commentLikeRepository.save(CommentLike.builder().comment(comment).user(user).build())
-        );
+        var existingOpt = commentLikeRepository.findByCommentIdAndUserId(commentId, user.getId());
+        if (existingOpt.isPresent()) {
+            commentLikeRepository.delete(existingOpt.get());
+        } else {
+            commentLikeRepository.save(CommentLike.builder().comment(comment).user(user).build());
+            if (notificationService != null
+                    && comment.getAuthor() != null
+                    && !comment.getAuthor().getId().equals(user.getId())) {
+                Long pId = comment.getPost() != null ? comment.getPost().getId() : null;
+                if (pId != null) {
+                    notificationService.notifyCommentLike(
+                            pId,
+                            comment.getId(),
+                            comment.getAuthor().getId(),
+                            user.getId(),
+                            comment.getContent());
+                }
+            }
+        }
 
         return ResponseEntity.ok("Comment like toggled");
     }

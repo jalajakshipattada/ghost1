@@ -89,6 +89,18 @@ public class NotificationService {
 
     @Async
     public void notifyPostLike(Long postId, Long postAuthorId, Long likerId, String postContent) {
+        notifyPostLike(postId, postAuthorId, likerId, postContent, null, false, false);
+    }
+
+    @Async
+    public void notifyPostLike(
+            Long postId,
+            Long postAuthorId,
+            Long likerId,
+            String postContent,
+            String mediaType,
+            boolean hasVideo,
+            boolean hasImage) {
         if (postAuthorId == null || likerId == null || postAuthorId.equals(likerId)) {
             return;
         }
@@ -99,9 +111,10 @@ public class NotificationService {
         User liker = userRepository.findByIdWithSectionAndCollege(likerId)
                 .orElseGet(() -> userRepository.findById(likerId).orElse(null));
         String actorTag = formatRealActorTag(liker);
-        String title = actorTag + " liked your post";
+        String mediaNoun = resolvePostMediaNoun(postContent, mediaType, hasVideo, hasImage);
+        String title = actorTag + " liked your " + mediaNoun;
         String snippet = cleanPostSnippet(postContent);
-        String body = snippet.isEmpty() ? "Tap to view your post" : snippet;
+        String body = snippet.isEmpty() ? ("Tap to view your " + mediaNoun) : snippet;
 
         Map<String, String> data = new HashMap<>();
         data.put("type", "LIKE");
@@ -112,6 +125,19 @@ public class NotificationService {
 
     @Async
     public void notifyPostComment(Long postId, Long postAuthorId, Long commenterId, String commentContent, String postContent) {
+        notifyPostComment(postId, postAuthorId, commenterId, commentContent, postContent, null, false, false);
+    }
+
+    @Async
+    public void notifyPostComment(
+            Long postId,
+            Long postAuthorId,
+            Long commenterId,
+            String commentContent,
+            String postContent,
+            String mediaType,
+            boolean hasVideo,
+            boolean hasImage) {
         if (postAuthorId == null || commenterId == null || postAuthorId.equals(commenterId)) {
             return;
         }
@@ -122,7 +148,8 @@ public class NotificationService {
         User commenter = userRepository.findByIdWithSectionAndCollege(commenterId)
                 .orElseGet(() -> userRepository.findById(commenterId).orElse(null));
         String actorTag = formatRealActorTag(commenter);
-        String title = "\uD83D\uDCAC " + actorTag + " commented on your post";
+        String mediaNoun = resolvePostMediaNoun(postContent, mediaType, hasVideo, hasImage);
+        String title = "\uD83D\uDCAC " + actorTag + " commented on your " + mediaNoun;
         String commentPreview = cleanCommentSnippet(commentContent);
         String fallback = cleanPostSnippet(postContent);
         String body = !commentPreview.isEmpty() ? commentPreview : (fallback.isEmpty() ? "Tap to view comment" : fallback);
@@ -132,6 +159,70 @@ public class NotificationService {
         data.put("targetId", String.valueOf(postId));
 
         deliverToUsers(List.of(author), "COMMENT", title, body, String.valueOf(postId), null, actorTag, data);
+    }
+
+    @Async
+    public void notifyCommentReply(
+            Long postId,
+            Long recipientCommentAuthorId,
+            Long replierId,
+            String replyContent,
+            String parentCommentContent) {
+        if (recipientCommentAuthorId == null || replierId == null
+                || recipientCommentAuthorId.equals(replierId)) {
+            return;
+        }
+        User recipient = userRepository.findById(recipientCommentAuthorId).orElse(null);
+        if (recipient == null) {
+            return;
+        }
+        User replier = userRepository.findByIdWithSectionAndCollege(replierId)
+                .orElseGet(() -> userRepository.findById(replierId).orElse(null));
+        String actorTag = formatRealActorTag(replier);
+        String title = "\uD83D\uDCAC " + actorTag + " replied to your comment";
+        String replyPreview = cleanCommentSnippet(replyContent);
+        String parentPreview = cleanCommentSnippet(parentCommentContent);
+        String body = !replyPreview.isEmpty()
+                ? replyPreview
+                : (parentPreview.isEmpty() ? "Tap to view reply" : parentPreview);
+
+        Map<String, String> data = new HashMap<>();
+        data.put("type", "COMMENT");
+        data.put("targetId", String.valueOf(postId));
+
+        deliverToUsers(List.of(recipient), "COMMENT", title, body, String.valueOf(postId), null, actorTag, data);
+    }
+
+    @Async
+    public void notifyCommentLike(
+            Long postId,
+            Long commentId,
+            Long commentAuthorId,
+            Long likerId,
+            String commentContent) {
+        if (commentAuthorId == null || likerId == null
+                || commentAuthorId.equals(likerId)) {
+            return;
+        }
+        User recipient = userRepository.findById(commentAuthorId).orElse(null);
+        if (recipient == null) {
+            return;
+        }
+        User liker = userRepository.findByIdWithSectionAndCollege(likerId)
+                .orElseGet(() -> userRepository.findById(likerId).orElse(null));
+        String actorTag = formatRealActorTag(liker);
+        String title = actorTag + " liked your comment";
+        String commentPreview = cleanCommentSnippet(commentContent);
+        String body = commentPreview.isEmpty() ? "Tap to view comment" : commentPreview;
+
+        Map<String, String> data = new HashMap<>();
+        data.put("type", "LIKE");
+        data.put("targetId", String.valueOf(postId));
+        if (commentId != null) {
+            data.put("commentId", String.valueOf(commentId));
+        }
+
+        deliverToUsers(List.of(recipient), "LIKE", title, body, String.valueOf(postId), null, actorTag, data);
     }
 
     @Async
@@ -600,7 +691,7 @@ public class NotificationService {
         return "your message";
     }
 
-    public static String cleanPostSnippet(String content) {
+    private static String stripPostPrefixes(String content) {
         if (content == null || content.isBlank()) {
             return "";
         }
@@ -615,7 +706,28 @@ public class NotificationService {
         } else if (text.startsWith("[OFFICIAL ADMIN]")) {
             text = text.substring(16).trim();
         }
-        return truncate(text.replaceAll("\\s+", " "), 90);
+        return text.replaceAll("\\s+", " ").trim();
+    }
+
+    public static String resolvePostMediaNoun(String postContent, String mediaType, boolean hasVideo, boolean hasImage) {
+        String stripped = stripPostPrefixes(postContent);
+        if ("VIDEO".equalsIgnoreCase(mediaType) || hasVideo || stripped.equalsIgnoreCase("Shared a video")) {
+            return "video";
+        }
+        if ("IMAGE".equalsIgnoreCase(mediaType) || hasImage || stripped.equalsIgnoreCase("Shared a photo")) {
+            return "photo";
+        }
+        return "post";
+    }
+
+    public static String cleanPostSnippet(String content) {
+        String text = stripPostPrefixes(content);
+        if (text.isEmpty()
+                || text.equalsIgnoreCase("Shared a photo")
+                || text.equalsIgnoreCase("Shared a video")) {
+            return "";
+        }
+        return truncate(text, 90);
     }
 
     public static String formatChatPreview(String content, String messageType) {

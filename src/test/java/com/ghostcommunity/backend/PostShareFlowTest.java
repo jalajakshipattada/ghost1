@@ -6,6 +6,7 @@ import com.ghostcommunity.backend.model.*;
 import com.ghostcommunity.backend.payload.ChatResponsePayload;
 import com.ghostcommunity.backend.repository.*;
 import com.ghostcommunity.backend.security.UserDetailsImpl;
+import com.ghostcommunity.backend.service.NotificationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -65,6 +66,9 @@ class PostShareFlowTest {
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @Mock
+    private NotificationService notificationService;
+
+    @Mock
     private Authentication authentication;
 
     @Mock
@@ -114,6 +118,8 @@ class PostShareFlowTest {
         when(userRepository.findById(102L)).thenReturn(Optional.of(sharerB));
         when(userRepository.findByIdWithSectionAndCollege(102L)).thenReturn(Optional.of(sharerB));
         when(sectionRepository.findById(10L)).thenReturn(Optional.of(testSection));
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                feedController, "notificationService", notificationService);
     }
 
     @Test
@@ -509,5 +515,93 @@ class PostShareFlowTest {
         assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
         verify(postRepository, never()).delete(any());
         verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void createPost_allowsCaptionlessMediaPosts() {
+        UserDetailsImpl userDetails = UserDetailsImpl.build(authorA);
+        when(authentication.getPrincipal()).thenReturn(userDetails);
+        when(userRepository.findByIdWithSectionAndCollege(authorA.getId())).thenReturn(Optional.of(authorA));
+
+        ResponseEntity<?> emptyTextResp = feedController.createPost(Map.of("content", "   "));
+        assertEquals(HttpStatus.BAD_REQUEST, emptyTextResp.getStatusCode());
+
+        ResponseEntity<?> emptyDirectTextResp = feedController.createPost(Map.of("content", "[DIRECT|Alice]   "));
+        assertEquals(HttpStatus.BAD_REQUEST, emptyDirectTextResp.getStatusCode());
+
+        ResponseEntity<?> captionlessVideoResp = feedController.createPost(Map.of(
+                "content", "",
+                "videoUrl", "https://cdn.example.com/clip.mp4",
+                "mediaType", "VIDEO"));
+        assertEquals(HttpStatus.OK, captionlessVideoResp.getStatusCode());
+
+        ResponseEntity<?> captionlessDirectPhotoResp = feedController.createPost(Map.of(
+                "content", "[DIRECT|Alice]",
+                "imageUrl", "https://cdn.example.com/pic.jpg",
+                "mediaType", "IMAGE"));
+        assertEquals(HttpStatus.OK, captionlessDirectPhotoResp.getStatusCode());
+
+        verify(postRepository, times(2)).save(any(Post.class));
+    }
+
+    @Test
+    void commentReplyAndCommentLike_notifyBothPostAuthorAndCommentAuthor() {
+        User thirdUser = User.builder()
+                .id(103L)
+                .realName("Charlie")
+                .ghostName("GhostCharlie")
+                .email("charlie@college.edu")
+                .college(testCollege)
+                .primarySection(testSection)
+                .build();
+
+        Post post = Post.builder()
+                .id(555L)
+                .author(authorA)
+                .content("My post")
+                .college(testCollege)
+                .build();
+
+        Comment person1Comment = Comment.builder()
+                .id(10L)
+                .post(post)
+                .author(sharerB)
+                .content("Nice click!")
+                .build();
+
+        when(postRepository.findById(555L)).thenReturn(Optional.of(post));
+        when(commentRepository.findById(10L)).thenReturn(Optional.of(person1Comment));
+
+        // 1. Third user replies to Person 1's (sharerB) comment on authorA's post -> BOTH authorA & sharerB notified
+        when(authentication.getPrincipal()).thenReturn(UserDetailsImpl.build(thirdUser));
+        when(userRepository.findByIdWithSectionAndCollege(103L)).thenReturn(Optional.of(thirdUser));
+
+        feedController.addComment(555L, Map.of("content", "[REPLY:10] Agreed!", "parentId", 10L));
+
+        verify(notificationService, times(1)).notifyPostComment(
+                555L, 101L, 103L, "[REPLY:10] Agreed!", "My post", null, false, false);
+        verify(notificationService, times(1)).notifyCommentReply(
+                555L, 102L, 103L, "[REPLY:10] Agreed!", "Nice click!");
+
+        // 2. Post author (authorA) replies to Person 1's (sharerB) comment -> sharerB still notified
+        when(authentication.getPrincipal()).thenReturn(UserDetailsImpl.build(authorA));
+        when(userRepository.findByIdWithSectionAndCollege(101L)).thenReturn(Optional.of(authorA));
+
+        feedController.addComment(555L, Map.of("content", "[REPLY:10] Thanks Bob!", "parentId", 10L));
+
+        verify(notificationService, times(1)).notifyCommentReply(
+                555L, 102L, 101L, "[REPLY:10] Thanks Bob!", "Nice click!");
+
+        // 3. Post author likes Person 1's comment -> sharerB notified; unliking does NOT notify
+        when(commentLikeRepository.findByCommentIdAndUserId(10L, 101L)).thenReturn(Optional.empty());
+        feedController.toggleCommentLike(10L);
+        verify(notificationService, times(1)).notifyCommentLike(
+                555L, 10L, 102L, 101L, "Nice click!");
+
+        CommentLike existing = CommentLike.builder().id(99L).comment(person1Comment).user(authorA).build();
+        when(commentLikeRepository.findByCommentIdAndUserId(10L, 101L)).thenReturn(Optional.of(existing));
+        feedController.toggleCommentLike(10L);
+        verify(notificationService, times(1)).notifyCommentLike(
+                any(), any(), any(), any(), any());
     }
 }

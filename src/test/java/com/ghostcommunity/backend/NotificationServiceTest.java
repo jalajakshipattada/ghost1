@@ -260,4 +260,65 @@ class NotificationServiceTest {
         assertNotNull(body);
         assertEquals(1L, body.get("unreadCount"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void notifyPostLike_hidesSharedPlaceholderAndUsesMediaSpecificWording() {
+        when(userRepository.findById(101L)).thenReturn(Optional.of(alice));
+        when(userRepository.findByIdWithSectionAndCollege(102L)).thenReturn(Optional.of(bob));
+
+        // Captionless or legacy "Shared a video" post -> clean wording without "Shared a video" in body
+        notificationService.notifyPostLike(70L, 101L, 102L, "[DIRECT|Alice] Shared a video", "VIDEO", true, false);
+        // Captionless photo post -> clean wording without "Shared a photo" in body
+        notificationService.notifyPostLike(71L, 101L, 102L, "", "IMAGE", false, true);
+        // Video with real user caption -> preserves real caption in body
+        notificationService.notifyPostLike(72L, 101L, 102L, "College fest dance!", "VIDEO", true, false);
+
+        ArgumentCaptor<List<AppNotification>> cap = ArgumentCaptor.forClass(List.class);
+        verify(notificationRepository, times(3)).saveAll(cap.capture());
+        List<List<AppNotification>> calls = cap.getAllValues();
+
+        AppNotification vidPlaceholder = calls.get(0).get(0);
+        assertEquals("Bob Real (ATME College • ECE) liked your video", vidPlaceholder.getTitle());
+        assertEquals("Tap to view your video", vidPlaceholder.getBody());
+
+        AppNotification photoEmpty = calls.get(1).get(0);
+        assertEquals("Bob Real (ATME College • ECE) liked your photo", photoEmpty.getTitle());
+        assertEquals("Tap to view your photo", photoEmpty.getBody());
+
+        AppNotification vidWithCaption = calls.get(2).get(0);
+        assertEquals("Bob Real (ATME College • ECE) liked your video", vidWithCaption.getTitle());
+        assertEquals("College fest dance!", vidWithCaption.getBody());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void notifyCommentReplyAndLike_followInstagramStyleAndSkipSelf() {
+        when(userRepository.findById(101L)).thenReturn(Optional.of(alice));
+        when(userRepository.findByIdWithSectionAndCollege(102L)).thenReturn(Optional.of(bob));
+
+        // Self-reply and self-like should not notify
+        notificationService.notifyCommentReply(55L, 101L, 101L, "Self reply", "Original comment");
+        notificationService.notifyCommentLike(55L, 9L, 101L, 101L, "Original comment");
+        verify(notificationRepository, never()).saveAll(any());
+
+        // Bob replies to Alice's comment
+        notificationService.notifyCommentReply(55L, 101L, 102L, "[DIRECT|Bob Real] [REPLY:9] Totally agree!", "Nice photo");
+        // Bob likes Alice's comment
+        notificationService.notifyCommentLike(55L, 9L, 101L, 102L, "[DIRECT|Alice Real] Nice photo");
+
+        ArgumentCaptor<List<AppNotification>> cap = ArgumentCaptor.forClass(List.class);
+        verify(notificationRepository, times(2)).saveAll(cap.capture());
+        List<List<AppNotification>> calls = cap.getAllValues();
+
+        AppNotification replyNotif = calls.get(0).get(0);
+        assertEquals("COMMENT", replyNotif.getType());
+        assertEquals("\uD83D\uDCAC Bob Real (ATME College • ECE) replied to your comment", replyNotif.getTitle());
+        assertEquals("Totally agree!", replyNotif.getBody());
+
+        AppNotification likeNotif = calls.get(1).get(0);
+        assertEquals("LIKE", likeNotif.getType());
+        assertEquals("Bob Real (ATME College • ECE) liked your comment", likeNotif.getTitle());
+        assertEquals("Nice photo", likeNotif.getBody());
+    }
 }

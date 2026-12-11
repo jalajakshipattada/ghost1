@@ -7,10 +7,12 @@ import com.ghostcommunity.backend.repository.PasswordResetTokenRepository;
 import com.ghostcommunity.backend.repository.UserRepository;
 import com.ghostcommunity.backend.service.EmailService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.Optional;
@@ -22,10 +24,15 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class PasswordController {
 
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
     private final UserRepository userRepository;
     private final PasswordResetTokenRepository tokenRepository;
     private final EmailService emailService;
     private final PasswordEncoder passwordEncoder;
+
+    @Value("${app.base-url:https://ghost1-3oo4.onrender.com}")
+    private String appBaseUrl;
 
     @PostMapping("/forgot")
     public ResponseEntity<?> forgotPassword(@RequestBody Map<String, String> payload) {
@@ -42,30 +49,35 @@ public class PasswordController {
         }
 
         User user = userOpt.get();
-        // Generate a 6-digit verification code
-        String resetCode = String.valueOf((int) ((Math.random() * 900000) + 100000));
-        
+        String resetCode = String.valueOf(100000 + SECURE_RANDOM.nextInt(900000));
+        String fullToken = UUID.randomUUID().toString().replace("-", "") + resetCode;
+        user.setResetToken(fullToken);
+        user.setTokenExpiry(LocalDateTime.now().plusMinutes(30));
+        userRepository.save(user);
+
         PasswordResetToken token = PasswordResetToken.builder()
                 .token(resetCode)
                 .user(user)
                 .expiryDate(LocalDateTime.now().plusMinutes(30))
                 .build();
-        
+
         tokenRepository.save(token);
 
-        // In-App verification code generated: Email sending commented out as requested
-        /*
-        try {
-            emailService.sendPasswordResetEmail(user.getEmail(), resetCode);
-        } catch (Exception e) {
-            System.out.println("Reset code: " + resetCode);
+        String base = (appBaseUrl != null && !appBaseUrl.isBlank())
+                ? appBaseUrl.trim().replaceAll("/+$", "")
+                : "https://ghost1-3oo4.onrender.com";
+        String link = base + "/api/auth/reset-password-page?token=" + fullToken + "&code=" + resetCode;
+
+        boolean emailSent = emailService.dispatchPasswordResetEmail(user.getEmail(), link, resetCode);
+        if (!emailSent) {
+            return ResponseEntity.status(500).body(new MessageResponse(
+                    "Could not send password reset email right now. Please try again shortly."));
         }
-        */
 
         Map<String, Object> res = new java.util.HashMap<>();
-        res.put("code", resetCode);
         res.put("email", user.getEmail());
-        res.put("message", "Verification code generated: " + resetCode);
+        res.put("emailSent", true);
+        res.put("message", "Password reset code and link sent to " + user.getEmail());
         return ResponseEntity.ok(res);
     }
 

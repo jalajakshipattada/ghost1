@@ -10,6 +10,7 @@ import com.ghostcommunity.backend.service.EmailService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -19,6 +20,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.UUID;
@@ -36,6 +38,18 @@ public class AuthController {
     private final EmailService emailService;
     private final com.ghostcommunity.backend.repository.PasswordResetTokenRepository tokenRepository;
     private final org.springframework.mail.javamail.JavaMailSender mailSender;
+
+    @Value("${app.base-url:https://ghost1-3oo4.onrender.com}")
+    private String appBaseUrl;
+
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+    private String resolveAppBaseUrl() {
+        if (appBaseUrl == null || appBaseUrl.isBlank()) {
+            return "https://ghost1-3oo4.onrender.com";
+        }
+        return appBaseUrl.trim().replaceAll("/+$", "");
+    }
 
     @PostMapping("/login")
     public ResponseEntity<?> authenticateUser(@Valid @RequestBody LoginRequest loginRequest) {
@@ -136,8 +150,8 @@ public class AuthController {
             return ResponseEntity.badRequest().body(new MessageResponse("Error: No Ghost account found registered with " + cleanEmail));
         }
 
-        // Generate 6-digit verification code directly
-        String code = String.valueOf((int) ((Math.random() * 900000) + 100000));
+        // Generate 6-digit verification code securely
+        String code = String.valueOf(100000 + SECURE_RANDOM.nextInt(900000));
         String token = UUID.randomUUID().toString().replace("-", "") + code;
 
         user.setResetToken(token);
@@ -154,17 +168,18 @@ public class AuthController {
             tokenRepository.save(prt);
         } catch (Exception ignored) {}
 
-        // In-App verification code generated: Email sending commented out as requested
-        /*
-        String link = "https://ghost-qmvi.onrender.com/api/auth/reset-password-page?token=" + token + "&code=" + code;
-        emailService.sendPasswordResetEmail(user.getEmail(), link, code);
-        */
-        log.info("[In-App Reset] Generated verification code {} for registered email {}. Gmail sending commented out.", code, user.getEmail());
+        String link = resolveAppBaseUrl() + "/api/auth/reset-password-page?token=" + token + "&code=" + code;
+        boolean emailSent = emailService.dispatchPasswordResetEmail(user.getEmail(), link, code);
+        if (!emailSent) {
+            log.error("Failed to dispatch password reset email to {}", user.getEmail());
+            return ResponseEntity.status(500).body(new MessageResponse(
+                    "Could not send password reset email right now. Please try again shortly."));
+        }
 
         Map<String, Object> responseData = new java.util.HashMap<>();
-        responseData.put("code", code);
         responseData.put("email", user.getEmail());
-        responseData.put("message", "Verification code generated: " + code);
+        responseData.put("emailSent", true);
+        responseData.put("message", "Password reset code and link sent to " + user.getEmail());
         return ResponseEntity.ok(responseData);
     }
 
@@ -193,7 +208,9 @@ public class AuthController {
                         (user.getResetToken().equalsIgnoreCase(cleanToken) || user.getResetToken().endsWith(cleanToken)));
                 if (!matches) {
                     var prt = tokenRepository.findByToken(cleanToken);
-                    if (prt.isEmpty() || !prt.get().getUser().getId().equals(user.getId())) {
+                    if (prt.isEmpty()
+                            || !prt.get().getUser().getId().equals(user.getId())
+                            || (prt.get().getExpiryDate() != null && prt.get().getExpiryDate().isBefore(LocalDateTime.now()))) {
                         user = null;
                     }
                 }
@@ -233,6 +250,7 @@ public class AuthController {
         user.setResetToken(null);
         user.setTokenExpiry(null);
         userRepository.save(user);
+        tokenRepository.findByToken(cleanToken).ifPresent(tokenRepository::delete);
 
         return ResponseEntity.ok(new MessageResponse("Password reset successfully! You can now log in."));
     }
@@ -243,7 +261,12 @@ public class AuthController {
             @RequestParam(required = false, defaultValue = "") String token,
             @RequestParam(required = false, defaultValue = "") String code) {
 
-        String activeToken = !token.isBlank() ? token : code;
+        String rawActive = !token.isBlank() ? token : code;
+        String activeToken = rawActive.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
 
         String html = "<!DOCTYPE html>"
                 + "<html lang=\"en\">"
@@ -337,12 +360,13 @@ public class AuthController {
         user.setResetToken(null);
         user.setTokenExpiry(null);
         userRepository.save(user);
+        tokenRepository.findByToken(cleanToken).ifPresent(tokenRepository::delete);
 
         String successHtml = "<!DOCTYPE html><html><body style=\"background-color:#0c0b18;color:#fff;font-family:sans-serif;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;padding:20px;\">"
                 + "<div style=\"background-color:#151426;border:1px solid #10b981;border-radius:24px;padding:36px 28px;max-width:400px;text-align:center;box-shadow:0 20px 40px rgba(0,0,0,0.5);\">"
                 + "<div style=\"font-size:48px;margin-bottom:12px;\">🎉</div>"
                 + "<h2 style=\"color:#10b981;margin:0 0 10px 0;\">Password Reset Successfully!</h2>"
-                + "<p style=\"color:#9ca3af;font-size:14px;line-height:1.5;\">Your Ghost Community password has been updated. You can now return to the Ghost mobile app and log in with your new password.</p>"
+                + "<p style=\"color:#9ca3af;font-size:14px;line-height:1.5;\">Your GhostHub password has been updated. You can now return to the Ghost mobile app and log in with your new password.</p>"
                 + "<div style=\"margin-top:28px;\">"
                 + "<a href=\"ghost://login\" id=\"redirectBtn\" style=\"background:linear-gradient(135deg,#8b5cf6,#a855f7);color:#fff;text-decoration:none;padding:14px 28px;border-radius:24px;font-weight:bold;font-size:14px;display:inline-block;\">Open Ghost App &rarr;</a>"
                 + "</div>"
@@ -355,8 +379,8 @@ public class AuthController {
     }
 
     @GetMapping("/test-email")
-    public ResponseEntity<?> testEmail(@RequestParam(defaultValue = "chiragchangappa02@gmail.com") String to) {
-        boolean sent = emailService.dispatchEmail(to, "Test Email from Ghost Community", "<h3>Hello from Ghost!</h3><p>Email delivery test is operational.</p>");
+    public ResponseEntity<?> testEmail(@RequestParam(defaultValue = "supportghosthub@gmail.com") String to) {
+        boolean sent = emailService.dispatchEmail(to, "Test Email from GhostHub", "<h3>Hello from GhostHub!</h3><p>Email delivery test is operational.</p>");
         if (sent) {
             return ResponseEntity.ok("EMAIL_SENT_SUCCESS to " + to);
         } else {

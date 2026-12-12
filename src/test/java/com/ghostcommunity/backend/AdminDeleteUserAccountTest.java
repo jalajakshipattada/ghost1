@@ -114,6 +114,7 @@ class AdminDeleteUserAccountTest {
         verify(jdbcTemplate, atLeastOnce()).execute(contains("DELETE FROM messages WHERE author_id = 200"));
         verify(jdbcTemplate, atLeastOnce()).execute(contains("DELETE FROM poll_votes WHERE user_id = 200"));
         verify(jdbcTemplate, atLeastOnce()).execute(contains("DELETE FROM polls WHERE author_id = 200"));
+        verify(jdbcTemplate, atLeastOnce()).execute(contains("DELETE FROM app_notifications WHERE recipient_id = 200"));
         verify(jdbcTemplate, atLeastOnce()).execute(contains("DELETE FROM users WHERE id = 200"));
     }
 

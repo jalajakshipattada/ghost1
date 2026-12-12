@@ -70,6 +70,7 @@ class ProfileAccountTest {
         verify(jdbcTemplate, atLeastOnce()).execute(contains("DELETE FROM message_reactions WHERE user_id = 999"));
         verify(jdbcTemplate, atLeastOnce()).execute(contains("DELETE FROM posts WHERE author_id = 999"));
         verify(jdbcTemplate, atLeastOnce()).execute(contains("DELETE FROM direct_messages WHERE sender_id = 999 OR receiver_id = 999"));
+        verify(jdbcTemplate, atLeastOnce()).execute(contains("DELETE FROM app_notifications WHERE recipient_id = 999"));
         verify(jdbcTemplate, atLeastOnce()).execute(contains("DELETE FROM users WHERE id = 999"));
     }
 

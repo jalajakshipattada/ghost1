@@ -156,7 +156,8 @@ public class ProfileController {
             jdbcTemplate.execute("DELETE FROM poll_options WHERE poll_id IN (SELECT id FROM polls WHERE author_id = " + userId + ")");
             jdbcTemplate.execute("DELETE FROM polls WHERE author_id = " + userId);
 
-            // 9. Delete blocks, section reads, password reset tokens
+            // 9. Delete notifications, blocks, section reads, password reset tokens
+            jdbcTemplate.execute("DELETE FROM app_notifications WHERE recipient_id = " + userId);
             jdbcTemplate.execute("DELETE FROM blocks WHERE blocker_id = " + userId + " OR blocked_id = " + userId);
             jdbcTemplate.execute("DELETE FROM section_reads WHERE user_id = " + userId);
             jdbcTemplate.execute("DELETE FROM password_reset_tokens WHERE user_id = " + userId);

@@ -176,11 +176,22 @@ public class PublicShareController {
         sb.append(".btn-secondary { background: #1C1738; color: #FFFFFF; font-weight: 700; font-size: 14px; padding: 13px; border-radius: 14px; text-align: center; text-decoration: none; display: block; border: 1px solid rgba(255,255,255,0.12); }");
         sb.append("</style>");
 
-        // Auto-launch deep link script
+        // Auto-launch Android Intent deep link with clean fallback to ?web=1 (no ERR_UNKNOWN_URL_SCHEME when uninstalled)
+        String fallbackUrl = "https://ghost1-3oo4.onrender.com/share/post/" + postId + "?web=1";
+        String encodedFallback = java.net.URLEncoder.encode(fallbackUrl, java.nio.charset.StandardCharsets.UTF_8);
+        String androidIntentUrl = "intent://feed?postId=" + postId
+                + "#Intent;scheme=ghost;package=com.example.ghost_community;S.browser_fallback_url="
+                + encodedFallback + ";end";
+
         sb.append("<script>");
         sb.append("window.onload = function() {");
-        sb.append("  var deepLink = '").append(appDeepLink).append("';");
-        sb.append("  setTimeout(function() { window.location.href = deepLink; }, 250);");
+        sb.append("  var isAndroid = /android/i.test(navigator.userAgent || '');");
+        sb.append("  var isFallback = window.location.search.indexOf('web=1') !== -1;");
+        sb.append("  if (isAndroid && !isFallback) {");
+        sb.append("    setTimeout(function() { window.location.href = '").append(androidIntentUrl).append("'; }, 250);");
+        sb.append("  }");
+        sb.append("  var openBtn = document.getElementById('open-ghost-btn');");
+        sb.append("  if (openBtn && isAndroid) { openBtn.setAttribute('href', '").append(androidIntentUrl).append("'); }");
         sb.append("};");
         sb.append("</script>");
 
@@ -235,7 +246,7 @@ public class PublicShareController {
 
         // Bottom Action Buttons
         sb.append("<div class=\"actions\">");
-        sb.append("<a class=\"btn-primary\" href=\"").append(appDeepLink).append("\">Open in Ghost App</a>");
+        sb.append("<a id=\"open-ghost-btn\" class=\"btn-primary\" href=\"").append(appDeepLink).append("\">Open in Ghost App</a>");
         sb.append("<a class=\"btn-secondary\" href=\"/download/app\">Download Ghost App</a>");
         sb.append("</div>");
 

@@ -96,6 +96,7 @@ class PublicShareAndSearchTest {
 
         // Check deep link & download button
         assertTrue(html.contains("ghost://feed?postId=42"));
+        assertTrue(html.contains("com.example.ghost_community"));
         assertTrue(html.contains("/download/app"));
         assertTrue(html.contains("Download Ghost App"));
         assertFalse(html.contains("(APK)"));

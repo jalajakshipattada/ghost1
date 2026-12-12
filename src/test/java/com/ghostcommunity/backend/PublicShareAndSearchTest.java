@@ -97,6 +97,29 @@ class PublicShareAndSearchTest {
         // Check deep link & download button
         assertTrue(html.contains("ghost://feed?postId=42"));
         assertTrue(html.contains("/download/app"));
+        assertTrue(html.contains("Download Ghost App"));
+        assertFalse(html.contains("(APK)"));
+    }
+
+    @Test
+    void testGetSharedPostPageVideoSetsThumbnailPosterWithoutApkLabel() {
+        User author = User.builder().id(3L).ghostName("VideoGhost").build();
+        Post post = Post.builder()
+                .id(77L)
+                .author(author)
+                .content("Cool campus clip")
+                .videoUrl("https://res.cloudinary.com/demo/video/upload/v123/clip.mp4")
+                .build();
+
+        when(postRepository.findById(77L)).thenReturn(Optional.of(post));
+
+        ResponseEntity<String> response = publicShareController.getSharedPostPage(77L);
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        String html = response.getBody();
+        assertNotNull(html);
+        assertTrue(html.contains("ghost://feed?postId=77"));
+        assertTrue(html.contains("https://res.cloudinary.com/demo/video/upload/v123/clip.jpg"));
+        assertFalse(html.contains("(APK)"));
     }
 
     @Test

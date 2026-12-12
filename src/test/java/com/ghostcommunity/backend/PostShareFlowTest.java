@@ -612,4 +612,57 @@ class PostShareFlowTest {
         verify(notificationService, times(1)).notifyCommentLike(
                 any(), any(), any(), any(), any());
     }
+
+    @Test
+    void testDeleteComment_CascadesRepliesAndEnforcesAuthorization() {
+        Post post = Post.builder().id(700L).author(authorA).content("Campus post").college(testCollege).build();
+        Comment parent = Comment.builder().id(50L).post(post).author(sharerB).content("Parent comment").build();
+        Comment reply = Comment.builder().id(51L).post(post).author(authorA).parentComment(parent).content("[REPLY:50] Reply").build();
+
+        User outsider = User.builder().id(999L).ghostName("Outsider").email("out@college.edu").build();
+        when(commentRepository.findById(50L)).thenReturn(Optional.of(parent));
+        when(commentRepository.findByParentCommentId(50L)).thenReturn(List.of(reply));
+        when(commentRepository.findByParentCommentId(51L)).thenReturn(List.of());
+        when(commentRepository.countByPostId(700L)).thenReturn(0);
+
+        // Unauthorized third user cannot delete
+        when(authentication.getPrincipal()).thenReturn(UserDetailsImpl.build(outsider));
+        when(userRepository.findByIdWithSectionAndCollege(999L)).thenReturn(Optional.of(outsider));
+        ResponseEntity<?> forbidden = feedController.deleteComment(50L);
+        assertEquals(HttpStatus.FORBIDDEN, forbidden.getStatusCode());
+        verify(commentRepository, never()).deleteById(any());
+
+        // Comment author can delete -> deletes reply + parent + comment likes
+        when(authentication.getPrincipal()).thenReturn(UserDetailsImpl.build(sharerB));
+        when(userRepository.findByIdWithSectionAndCollege(102L)).thenReturn(Optional.of(sharerB));
+        ResponseEntity<?> ok = feedController.deleteComment(50L);
+        assertEquals(HttpStatus.OK, ok.getStatusCode());
+
+        verify(commentLikeRepository).deleteByCommentIdIn(List.of(50L, 51L));
+        verify(commentRepository).deleteById(51L);
+        verify(commentRepository).deleteById(50L);
+        Map<?, ?> body = (Map<?, ?>) ok.getBody();
+        assertNotNull(body);
+        assertEquals(true, body.get("deleted"));
+        assertEquals(0, body.get("commentsCount"));
+    }
+
+    @Test
+    void testGetComments_SetsIsMineWithoutLeakingGhostAuthorId() {
+        Post post = Post.builder().id(701L).author(authorA).content("Post").college(testCollege).build();
+        Comment ghostComment = Comment.builder().id(61L).post(post).author(sharerB).content("Ghost reply").build();
+
+        when(authentication.getPrincipal()).thenReturn(UserDetailsImpl.build(sharerB));
+        when(userRepository.findByIdWithSectionAndCollege(102L)).thenReturn(Optional.of(sharerB));
+        when(commentRepository.findByPostIdOrderByCreatedAtAsc(701L)).thenReturn(List.of(ghostComment));
+
+        ResponseEntity<?> resp = feedController.getComments(701L);
+        assertEquals(HttpStatus.OK, resp.getStatusCode());
+        List<?> rows = (List<?>) resp.getBody();
+        assertNotNull(rows);
+        Map<?, ?> row = (Map<?, ?>) rows.get(0);
+        assertEquals(true, row.get("isMine"));
+        assertEquals(true, row.get("canDelete"));
+        assertFalse(row.containsKey("authorId"));
+    }
 }

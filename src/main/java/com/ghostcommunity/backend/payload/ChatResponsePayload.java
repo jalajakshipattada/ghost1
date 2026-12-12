@@ -25,5 +25,6 @@ public class ChatResponsePayload {
     private Boolean isSeen;
     private Boolean isMe;
     private Boolean isAdmin;
+    private String chatMode;       // "DIRECT" or "GHOST" for 1-on-1 DMs
 }
 

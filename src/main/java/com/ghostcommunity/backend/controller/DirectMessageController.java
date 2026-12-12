@@ -37,6 +37,7 @@ public class DirectMessageController {
         String partnerGender,
         String lastMessage,
         String lastMessageType,
+        @com.fasterxml.jackson.annotation.JsonFormat(shape = com.fasterxml.jackson.annotation.JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", timezone = "UTC")
         java.time.LocalDateTime lastMessageTime,
         String chatMode,
         long unreadCount
@@ -78,6 +79,7 @@ public class DirectMessageController {
 
     // GET /api/dm/inbox?mode=DIRECT or ?mode=GHOST
     @GetMapping("/inbox")
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
     public ResponseEntity<?> getInbox(@RequestParam(defaultValue = "DIRECT") String mode) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
@@ -156,6 +158,7 @@ public class DirectMessageController {
                     .gender(sender.getGender())
                     .reactions(aggregateEmojiCounts(parseUserReactions(m.getReactionsJson())))
                     .createdAt(m.getCreatedAt())
+                    .chatMode(isGhost ? "GHOST" : "DIRECT")
                     .build();
         }).toList();
 
@@ -194,7 +197,7 @@ public class DirectMessageController {
                         ? sender.getRealName()
                         : sender.getGhostName());
 
-        ChatResponsePayload senderPayload = ChatResponsePayload.builder()
+        ChatResponsePayload payload = ChatResponsePayload.builder()
                 .messageId(dm.getId())
                 .senderId(sender.getId())
                 .content(dm.getContent())
@@ -203,22 +206,12 @@ public class DirectMessageController {
                 .primarySection(sender.getPrimarySection() != null ? sender.getPrimarySection().getName() : "")
                 .gender(sender.getGender())
                 .createdAt(dm.getCreatedAt())
-                .build();
-
-        ChatResponsePayload receiverPayload = ChatResponsePayload.builder()
-                .messageId(dm.getId())
-                .senderId(sender.getId())
-                .content(dm.getContent())
-                .messageType(dm.getMessageType())
-                .ghostName(senderDisplayName)
-                .primarySection(sender.getPrimarySection() != null ? sender.getPrimarySection().getName() : "")
-                .gender(sender.getGender())
-                .createdAt(dm.getCreatedAt())
+                .chatMode(cleanMode)
                 .build();
 
         // Broadcast to both users' personal topics
-        messagingTemplate.convertAndSend("/topic/user/" + receiver.getId(), receiverPayload);
-        messagingTemplate.convertAndSend("/topic/user/" + sender.getId(), senderPayload);
+        messagingTemplate.convertAndSend("/topic/user/" + receiver.getId(), payload);
+        messagingTemplate.convertAndSend("/topic/user/" + sender.getId(), payload);
 
         if (notificationService != null && !receiver.getId().equals(sender.getId())) {
             notificationService.notifyDirectMessage(
@@ -230,7 +223,7 @@ public class DirectMessageController {
                     dm.getMessageType());
         }
 
-        return ResponseEntity.ok(senderPayload);
+        return ResponseEntity.ok(payload);
     }
 
     // POST /api/dm/{userId}/accept-reveal
@@ -264,6 +257,7 @@ public class DirectMessageController {
                 .primarySection("")
                 .gender("")
                 .createdAt(sysMsg.getCreatedAt())
+                .chatMode("DIRECT")
                 .build();
 
         messagingTemplate.convertAndSend("/topic/user/" + partner.getId(), payload);
@@ -307,6 +301,7 @@ public class DirectMessageController {
                 .primarySection("")
                 .gender("")
                 .createdAt(sysMsg.getCreatedAt())
+                .chatMode("GHOST")
                 .build();
 
         messagingTemplate.convertAndSend("/topic/user/" + partner.getId(), payload);
@@ -354,7 +349,8 @@ public class DirectMessageController {
             dmRepository.delete(m);
 
             // Broadcast DELETE event via WebSocket to both sender and receiver
-            String deleteJson = "{\"action\":\"DELETE\",\"messageId\":" + messageId + "}";
+            String deleteMode = "GHOST".equalsIgnoreCase(m.getChatMode()) ? "GHOST" : "DIRECT";
+            String deleteJson = "{\"action\":\"DELETE\",\"messageId\":" + messageId + ",\"chatMode\":\"" + deleteMode + "\"}";
             messagingTemplate.convertAndSend("/topic/user/" + myId, (Object) deleteJson);
             messagingTemplate.convertAndSend("/topic/user/" + partnerId, (Object) deleteJson);
 
@@ -465,6 +461,7 @@ public class DirectMessageController {
         payload.put("action", "REACTION");
         payload.put("messageId", dm.getId());
         payload.put("reactions", emojiCounts);
+        payload.put("chatMode", "GHOST".equalsIgnoreCase(dm.getChatMode()) ? "GHOST" : "DIRECT");
 
         Long partnerId = isSender ? dm.getReceiver().getId() : dm.getSender().getId();
         messagingTemplate.convertAndSend("/topic/user/" + user.getId(), (Object) payload);

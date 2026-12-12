@@ -283,4 +283,50 @@ class DirectMessageAndRegistrationTest {
         assertEquals(1, list.size());
         assertTrue(list.get(0).toString().contains("unreadCount=5"));
     }
+
+    @Test
+    void testSendMessage_IncludesChatModeInBroadcastPayloads() {
+        when(dmRepository.save(any(DirectMessage.class))).thenAnswer(inv -> {
+            DirectMessage dm = inv.getArgument(0);
+            dm.setId(701L);
+            return dm;
+        });
+
+        ResponseEntity<?> directResp = dmController.sendMessage(2L, "DIRECT", Map.of("content", "hello direct"));
+        assertEquals(HttpStatus.OK, directResp.getStatusCode());
+        ChatResponsePayload directBody = (ChatResponsePayload) directResp.getBody();
+        assertNotNull(directBody);
+        assertEquals("DIRECT", directBody.getChatMode());
+        assertEquals("Alice Smith", directBody.getGhostName());
+
+        ArgumentCaptor<ChatResponsePayload> payloadCaptor = ArgumentCaptor.forClass(ChatResponsePayload.class);
+        verify(messagingTemplate).convertAndSend(eq("/topic/user/2"), payloadCaptor.capture());
+        assertEquals("DIRECT", payloadCaptor.getValue().getChatMode());
+
+        ResponseEntity<?> ghostResp = dmController.sendMessage(2L, "GHOST", Map.of("content", "tata ghost"));
+        assertEquals(HttpStatus.OK, ghostResp.getStatusCode());
+        ChatResponsePayload ghostBody = (ChatResponsePayload) ghostResp.getBody();
+        assertNotNull(ghostBody);
+        assertEquals("GHOST", ghostBody.getChatMode());
+        assertEquals("ShadowAlice", ghostBody.getGhostName());
+    }
+
+    @Test
+    void testReactToMessage_IncludesChatModeInBroadcastPayload() {
+        DirectMessage dm = DirectMessage.builder()
+                .id(888L)
+                .sender(partnerUser)
+                .receiver(currentUser)
+                .content("Secret note")
+                .chatMode("GHOST")
+                .build();
+        when(dmRepository.findById(888L)).thenReturn(Optional.of(dm));
+
+        ResponseEntity<?> resp = dmController.reactToMessage(888L, Map.of("emoji", "❤️"));
+        assertEquals(HttpStatus.OK, resp.getStatusCode());
+        Map<?, ?> body = (Map<?, ?>) resp.getBody();
+        assertNotNull(body);
+        assertEquals("REACTION", body.get("action"));
+        assertEquals("GHOST", body.get("chatMode"));
+    }
 }

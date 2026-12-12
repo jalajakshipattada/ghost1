@@ -12,6 +12,7 @@ import java.util.List;
 public interface CommentRepository extends JpaRepository<Comment, Long> {
     int countByPostId(Long postId);
     List<Comment> findByPostIdOrderByCreatedAtAsc(Long postId);
+    List<Comment> findByParentCommentId(Long parentCommentId);
 
     @org.springframework.data.jpa.repository.Query("SELECT c.post.id, COUNT(c) FROM Comment c WHERE c.post.id IN :postIds GROUP BY c.post.id")
     List<Object[]> countCommentsByPostIds(@org.springframework.data.repository.query.Param("postIds") List<Long> postIds);

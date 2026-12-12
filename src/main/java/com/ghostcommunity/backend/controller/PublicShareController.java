@@ -108,9 +108,19 @@ public class PublicShareController {
         String videoUrl = post.getVideoUrl() != null ? post.getVideoUrl().trim() : "";
         boolean hasVideo = !videoUrl.isEmpty();
         boolean hasImage = !hasVideo && !imageUrl.isEmpty();
+        String videoPosterUrl = "";
+        if (hasVideo) {
+            if (!imageUrl.isEmpty()) {
+                videoPosterUrl = imageUrl;
+            } else if (videoUrl.contains("/video/upload/")) {
+                videoPosterUrl = videoUrl.replaceAll("\\.[a-zA-Z0-9]+(\\?.*)?$", ".jpg");
+            }
+        }
 
         String ogTitle = escapeHtml("👻 " + authorName + " (" + collegeName + ")");
-        String ogDescription = escapeHtml(cleanContent.isEmpty() ? "Check out this post on Ghost Campus Community." : cleanContent);
+        String ogDescription = escapeHtml(cleanContent.isEmpty()
+                ? (hasVideo ? "Watch this video on Ghost." : "Check out this post on Ghost.")
+                : cleanContent);
         String escapedAuthor = escapeHtml(authorName);
         String escapedCollege = escapeHtml(collegeName);
         String escapedContent = escapeHtml(cleanContent);
@@ -122,7 +132,7 @@ public class PublicShareController {
         sb.append("<title>").append(ogTitle).append("</title>");
 
         // Open Graph Meta Tags (for WhatsApp, Telegram, Instagram, Twitter)
-        sb.append("<meta property=\"og:site_name\" content=\"Ghost Campus\">");
+        sb.append("<meta property=\"og:site_name\" content=\"Ghost\">");
         sb.append("<meta property=\"og:title\" content=\"").append(ogTitle).append("\">");
         sb.append("<meta property=\"og:description\" content=\"").append(ogDescription).append("\">");
         sb.append("<meta property=\"og:type\" content=\"").append(hasVideo ? "video.other" : "article").append("\">");
@@ -132,6 +142,9 @@ public class PublicShareController {
             sb.append("<meta name=\"twitter:card\" content=\"summary_large_image\">");
             sb.append("<meta name=\"twitter:image\" content=\"").append(escapeHtml(imageUrl)).append("\">");
         } else if (hasVideo) {
+            if (!videoPosterUrl.isEmpty()) {
+                sb.append("<meta property=\"og:image\" content=\"").append(escapeHtml(videoPosterUrl)).append("\">");
+            }
             sb.append("<meta property=\"og:video\" content=\"").append(escapeHtml(videoUrl)).append("\">");
             sb.append("<meta name=\"twitter:card\" content=\"player\">");
         } else {
@@ -196,7 +209,8 @@ public class PublicShareController {
         // Media content
         if (hasVideo) {
             sb.append("<div class=\"media-wrap\">");
-            sb.append("<video src=\"").append(escapeHtml(videoUrl)).append("\" autoplay loop muted playsinline controls></video>");
+            String posterAttr = !videoPosterUrl.isEmpty() ? " poster=\"" + escapeHtml(videoPosterUrl) + "\"" : "";
+            sb.append("<video src=\"").append(escapeHtml(videoUrl)).append("\"").append(posterAttr).append(" autoplay loop muted playsinline controls preload=\"metadata\"></video>");
             sb.append("</div>");
         } else if (hasImage) {
             sb.append("<div class=\"media-wrap\">");
@@ -222,7 +236,7 @@ public class PublicShareController {
         // Bottom Action Buttons
         sb.append("<div class=\"actions\">");
         sb.append("<a class=\"btn-primary\" href=\"").append(appDeepLink).append("\">Open in Ghost App</a>");
-        sb.append("<a class=\"btn-secondary\" href=\"/download/app\">Download Ghost App (APK)</a>");
+        sb.append("<a class=\"btn-secondary\" href=\"/download/app\">Download Ghost App</a>");
         sb.append("</div>");
 
         sb.append("</body></html>");

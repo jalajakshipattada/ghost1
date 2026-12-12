@@ -503,6 +503,11 @@ public class FeedController {
             map.put("createdAt", c.getCreatedAt() != null ? c.getCreatedAt().toString() + "Z" : null);
             map.put("likesCount", commentLikeRepository.countByCommentId(c.getId()));
             map.put("isLikedByMe", commentLikeRepository.existsByCommentIdAndUserId(c.getId(), user.getId()));
+            boolean isCommentAuthor = c.getAuthor() != null && c.getAuthor().getId().equals(user.getId());
+            boolean isPostAuthor = c.getPost() != null && c.getPost().getAuthor() != null
+                    && c.getPost().getAuthor().getId().equals(user.getId());
+            map.put("isMine", isCommentAuthor);
+            map.put("canDelete", isCommentAuthor || isPostAuthor || user.isAdmin());
             return map;
         }).collect(Collectors.toList());
         return ResponseEntity.ok(res);
@@ -622,6 +627,58 @@ public class FeedController {
         }
 
         return ResponseEntity.ok("Comment like toggled");
+    }
+
+    @DeleteMapping("/comments/{commentId}")
+    @org.springframework.transaction.annotation.Transactional
+    public ResponseEntity<?> deleteComment(@PathVariable Long commentId) {
+        User user = getCurrentUser();
+        Comment comment = commentRepository.findById(commentId).orElse(null);
+        if (comment == null) {
+            return ResponseEntity.notFound().build();
+        }
+
+        boolean isCommentAuthor = comment.getAuthor() != null && comment.getAuthor().getId().equals(user.getId());
+        boolean isPostAuthor = comment.getPost() != null && comment.getPost().getAuthor() != null
+                && comment.getPost().getAuthor().getId().equals(user.getId());
+        if (!isCommentAuthor && !isPostAuthor && !user.isAdmin()) {
+            return ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", "You are not authorized to delete this comment"));
+        }
+
+        Long postId = comment.getPost() != null ? comment.getPost().getId() : null;
+
+        List<Long> idsToDelete = new ArrayList<>();
+        java.util.Deque<Long> queue = new java.util.ArrayDeque<>();
+        queue.add(commentId);
+        while (!queue.isEmpty()) {
+            Long curId = queue.poll();
+            if (!idsToDelete.contains(curId)) {
+                idsToDelete.add(curId);
+                List<Comment> children = commentRepository.findByParentCommentId(curId);
+                if (children != null) {
+                    for (Comment child : children) {
+                        if (child.getId() != null) {
+                            queue.add(child.getId());
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!idsToDelete.isEmpty()) {
+            commentLikeRepository.deleteByCommentIdIn(idsToDelete);
+            for (int i = idsToDelete.size() - 1; i >= 0; i--) {
+                commentRepository.deleteById(idsToDelete.get(i));
+            }
+        }
+
+        int remainingCount = postId != null ? commentRepository.countByPostId(postId) : 0;
+        return ResponseEntity.ok(Map.of(
+                "deleted", true,
+                "deletedIds", idsToDelete,
+                "commentsCount", remainingCount
+        ));
     }
 
     @PostMapping("/{postId}/share")

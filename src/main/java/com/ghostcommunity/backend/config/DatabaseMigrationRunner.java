@@ -44,8 +44,11 @@ public class DatabaseMigrationRunner implements CommandLineRunner {
             jdbcTemplate.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS admin_notes varchar(500);");
             jdbcTemplate.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolved_at timestamp;");
 
-            // 4. Admin flag for users & ensure at least the first user is an admin
+            // 4. Admin flag & 2FA columns for users
             jdbcTemplate.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin boolean DEFAULT false;");
+            jdbcTemplate.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS two_factor_enabled boolean DEFAULT false;");
+            jdbcTemplate.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS two_factor_code varchar(255);");
+            jdbcTemplate.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS two_factor_expiry timestamp;");
             try {
                 jdbcTemplate.execute("UPDATE users SET is_admin = true WHERE id = (SELECT min(id) FROM users);");
             } catch (Exception ignored) {}

@@ -51,39 +51,169 @@ public class AuthController {
         return appBaseUrl.trim().replaceAll("/+$", "");
     }
 
+    private JwtResponse buildJwtAuthResponse(User user, String jwt) {
+        Long collegeId = user.getCollege() != null ? user.getCollege().getId() : null;
+        String collegeName = user.getCollege() != null ? user.getCollege().getName() : null;
+        String primarySection = user.getPrimarySection() != null ? user.getPrimarySection().getName() : null;
+
+        JwtResponse resp = new JwtResponse(
+                jwt,
+                user.getId(),
+                user.getEmail(),
+                user.getStatus(),
+                user.getGhostName(),
+                user.isAdmin());
+        resp.setCollegeId(collegeId);
+        resp.setCollegeName(collegeName);
+        resp.setPrimarySection(primarySection);
+        resp.setRealName(user.getRealName());
+        return resp;
+    }
+
+    private User resolveAuthenticatedUser() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !(auth.getPrincipal() instanceof UserDetailsImpl userDetails)) {
+            return null;
+        }
+        return userRepository.findById(userDetails.getId()).orElse(null);
+    }
+
     @PostMapping("/login")
     public ResponseEntity<?> authenticateUser(@Valid @RequestBody LoginRequest loginRequest) {
         try {
             Authentication authentication = authenticationManager.authenticate(
                     new UsernamePasswordAuthenticationToken(loginRequest.getEmail().trim(), loginRequest.getPassword()));
 
-            SecurityContextHolder.getContext().setAuthentication(authentication);
-            String jwt = jwtUtils.generateJwtToken(authentication);
-
             UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
             User user = userRepository.findById(userDetails.getId()).orElseThrow();
 
-            Long collegeId = user.getCollege() != null ? user.getCollege().getId() : null;
-            String collegeName = user.getCollege() != null ? user.getCollege().getName() : null;
-            String primarySection = user.getPrimarySection() != null ? user.getPrimarySection().getName() : null;
+            if (user.isTwoFactorEnabled()) {
+                String otp = String.valueOf(100000 + SECURE_RANDOM.nextInt(900000));
+                user.setTwoFactorCode(encoder.encode(otp));
+                user.setTwoFactorExpiry(LocalDateTime.now().plusMinutes(10));
+                userRepository.save(user);
 
-            JwtResponse resp = new JwtResponse(jwt,
-                    userDetails.getId(),
-                    userDetails.getUsername(),
-                    userDetails.getStatus(),
-                    user.getGhostName(),
-                    user.isAdmin());
-            resp.setCollegeId(collegeId);
-            resp.setCollegeName(collegeName);
-            resp.setPrimarySection(primarySection);
-            resp.setRealName(user.getRealName());
+                boolean sent = emailService.dispatchTwoFactorCodeEmail(user.getEmail(), otp);
+                if (!sent) {
+                    return ResponseEntity.status(500).body(Map.of(
+                            "error", "Could not send 2FA verification code to your email right now."));
+                }
+                return ResponseEntity.ok(Map.of(
+                        "requires2fa", true,
+                        "email", user.getEmail(),
+                        "message", "Verification code sent to " + user.getEmail()));
+            }
 
-            return ResponseEntity.ok(resp);
+            SecurityContextHolder.getContext().setAuthentication(authentication);
+            String jwt = jwtUtils.generateJwtToken(authentication);
+            return ResponseEntity.ok(buildJwtAuthResponse(user, jwt));
         } catch (Exception e) {
             log.error("Login failure: ", e);
             String msg = e.getMessage() != null ? e.getMessage() : "Invalid credentials";
             return ResponseEntity.status(401).body(Map.of("error", msg));
         }
+    }
+
+    @PostMapping("/verify-2fa")
+    public ResponseEntity<?> verifyTwoFactorLogin(@RequestBody Map<String, String> request) {
+        String email = request.get("email");
+        String code = request.get("code");
+        if (email == null || email.isBlank() || code == null || code.isBlank()) {
+            return ResponseEntity.badRequest().body(new MessageResponse("Email and verification code are required."));
+        }
+
+        User user = userRepository.findByEmailIgnoreCase(email.trim()).orElse(null);
+        if (user == null || user.getTwoFactorCode() == null || user.getTwoFactorExpiry() == null) {
+            return ResponseEntity.status(401).body(new MessageResponse("Invalid or expired verification code."));
+        }
+        if (user.getTwoFactorExpiry().isBefore(LocalDateTime.now())) {
+            user.setTwoFactorCode(null);
+            user.setTwoFactorExpiry(null);
+            userRepository.save(user);
+            return ResponseEntity.status(401).body(new MessageResponse("Verification code expired. Please log in again."));
+        }
+        if (!encoder.matches(code.trim(), user.getTwoFactorCode())) {
+            return ResponseEntity.status(401).body(new MessageResponse("Incorrect verification code."));
+        }
+
+        user.setTwoFactorCode(null);
+        user.setTwoFactorExpiry(null);
+        userRepository.save(user);
+
+        UserDetailsImpl userDetails = UserDetailsImpl.build(user);
+        Authentication auth = new UsernamePasswordAuthenticationToken(
+                userDetails, null, userDetails.getAuthorities());
+        SecurityContextHolder.getContext().setAuthentication(auth);
+        String jwt = jwtUtils.generateJwtToken(auth);
+        return ResponseEntity.ok(buildJwtAuthResponse(user, jwt));
+    }
+
+    @PostMapping("/change-password")
+    public ResponseEntity<?> changePassword(@RequestBody Map<String, String> request) {
+        User user = resolveAuthenticatedUser();
+        if (user == null) {
+            return ResponseEntity.status(401).body(new MessageResponse("Authentication required."));
+        }
+
+        String currentPassword = request.get("currentPassword");
+        String newPassword = request.get("newPassword");
+        String confirmPassword = request.get("confirmPassword");
+
+        if (currentPassword == null || currentPassword.isEmpty() || newPassword == null || newPassword.isEmpty()) {
+            return ResponseEntity.badRequest().body(new MessageResponse("Current password and new password are required."));
+        }
+        if (!encoder.matches(currentPassword, user.getPasswordHash())) {
+            return ResponseEntity.badRequest().body(new MessageResponse("Current password is incorrect."));
+        }
+        if (newPassword.length() < 6) {
+            return ResponseEntity.badRequest().body(new MessageResponse("New password must be at least 6 characters long."));
+        }
+        if (confirmPassword != null && !newPassword.equals(confirmPassword)) {
+            return ResponseEntity.badRequest().body(new MessageResponse("New passwords do not match."));
+        }
+        if (currentPassword.equals(newPassword)) {
+            return ResponseEntity.badRequest().body(new MessageResponse("New password must be different from current password."));
+        }
+
+        user.setPasswordHash(encoder.encode(newPassword));
+        user.setResetToken(null);
+        user.setTokenExpiry(null);
+        userRepository.save(user);
+        return ResponseEntity.ok(new MessageResponse("Password updated successfully!"));
+    }
+
+    @GetMapping("/security")
+    public ResponseEntity<?> getSecuritySettings() {
+        User user = resolveAuthenticatedUser();
+        if (user == null) {
+            return ResponseEntity.status(401).body(new MessageResponse("Authentication required."));
+        }
+        return ResponseEntity.ok(Map.of(
+                "twoFactorEnabled", user.isTwoFactorEnabled(),
+                "email", user.getEmail() != null ? user.getEmail() : ""));
+    }
+
+    @RequestMapping(value = "/security/2fa", method = {RequestMethod.PUT, RequestMethod.POST})
+    public ResponseEntity<?> updateTwoFactor(@RequestBody Map<String, Object> request) {
+        User user = resolveAuthenticatedUser();
+        if (user == null) {
+            return ResponseEntity.status(401).body(new MessageResponse("Authentication required."));
+        }
+        Object rawEnabled = request.get("enabled");
+        boolean enabled = rawEnabled instanceof Boolean
+                ? (Boolean) rawEnabled
+                : Boolean.parseBoolean(String.valueOf(rawEnabled));
+        user.setTwoFactorEnabled(enabled);
+        if (!enabled) {
+            user.setTwoFactorCode(null);
+            user.setTwoFactorExpiry(null);
+        }
+        userRepository.save(user);
+        return ResponseEntity.ok(Map.of(
+                "twoFactorEnabled", user.isTwoFactorEnabled(),
+                "message", enabled
+                        ? "Two-factor authentication enabled."
+                        : "Two-factor authentication disabled."));
     }
 
     @PostMapping("/register")

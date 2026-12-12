@@ -158,6 +158,14 @@ class PostShareFlowTest {
         assertTrue(saved.getContent().contains("\"authorName\":\"Alice\""));
         assertTrue(saved.getContent().contains("\"isDirect\":true"));
         assertFalse(saved.getContent().contains("⚠️ ADMIN"));
+        verify(notificationService, times(1)).notifySectionChatMessage(
+                eq(1L),
+                eq(10L),
+                eq("CIV-1"),
+                eq(102L),
+                eq("Bob"),
+                eq(saved.getContent()),
+                eq("POST_SHARE"));
         assertFalse(saved.getContent().contains("GhostBob"));
     }
 

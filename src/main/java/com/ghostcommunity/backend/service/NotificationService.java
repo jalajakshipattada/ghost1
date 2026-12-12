@@ -458,7 +458,7 @@ public class NotificationService {
             title = prefix + display + " reacted " + emoji + " to " + mediaLabel;
         }
 
-        String preview = formatChatPreview(messageContent, messageType);
+        String preview = formatReactionPreview(messageContent, messageType);
         Map<String, String> data = new HashMap<>();
         data.put("type", type);
         data.put("targetId", routeTargetId);
@@ -740,6 +740,19 @@ public class NotificationService {
         }
         if ("REVEAL_REQUEST".equals(type)) return "\uD83C\uDFAD Sent an identity reveal request";
         if (content == null || content.isBlank()) return "Sent a new message";
+        return truncate(content.replaceAll("\\s+", " ").trim(), 100);
+    }
+
+    public static String formatReactionPreview(String content, String messageType) {
+        String type = messageType != null ? messageType.trim().toUpperCase() : "TEXT";
+        if ("IMAGE".equals(type)) return "Tap to view your photo";
+        if ("VIDEO".equals(type)) return "Tap to view your video";
+        if ("AUDIO".equals(type) || "VOICE".equals(type)) return "Tap to listen to your voice note";
+        if ("POST_SHARE".equals(type) || (content != null && content.contains("[POST_SHARE]"))) {
+            return "Tap to view your shared post";
+        }
+        if ("REVEAL_REQUEST".equals(type)) return "Tap to view reveal request";
+        if (content == null || content.isBlank()) return "Tap to view message";
         return truncate(content.replaceAll("\\s+", " ").trim(), 100);
     }
 

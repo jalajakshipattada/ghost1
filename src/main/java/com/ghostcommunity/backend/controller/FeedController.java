@@ -775,6 +775,19 @@ public class FeedController {
                 .build();
 
         messagingTemplate.convertAndSend("/topic/section/" + sectionId, response);
+
+        if (notificationService != null) {
+            notificationService.notifySectionChatMessage(
+                    section.getCollege() != null
+                            ? section.getCollege().getId()
+                            : (user.getCollege() != null ? user.getCollege().getId() : null),
+                    section.getId(),
+                    section.getName(),
+                    user.getId(),
+                    senderDisplayName,
+                    shareContent,
+                    "POST_SHARE");
+        }
         
         // Increment post share count
         try {

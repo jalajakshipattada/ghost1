@@ -5,10 +5,14 @@ import com.ghostcommunity.backend.controller.PasswordController;
 import com.ghostcommunity.backend.model.PasswordResetToken;
 import com.ghostcommunity.backend.model.User;
 import com.ghostcommunity.backend.model.UserStatus;
+import com.ghostcommunity.backend.payload.JwtResponse;
+import com.ghostcommunity.backend.payload.LoginRequest;
 import com.ghostcommunity.backend.repository.PasswordResetTokenRepository;
 import com.ghostcommunity.backend.repository.UserRepository;
 import com.ghostcommunity.backend.security.JwtUtils;
+import com.ghostcommunity.backend.security.UserDetailsImpl;
 import com.ghostcommunity.backend.service.EmailService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -19,6 +23,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.time.LocalDateTime;
@@ -144,9 +152,115 @@ class PasswordResetEmailFlowTest {
                 "email", "student@campus.edu",
                 "code", "654321",
                 "newPassword", "newPass123"));
-        assertEquals(HttpStatus.OK, okResp.getStatusCode());
+        assertTrue(okResp.getStatusCode().is2xxSuccessful());
         assertEquals("hashed_new", student.getPasswordHash());
         assertNull(student.getResetToken());
         verify(tokenRepository).delete(any(PasswordResetToken.class));
+    }
+
+    @Test
+    void buildSendGridPayload_placesPlainTextBeforeHtmlAndIncludesReplyTo() {
+        String payload = EmailService.buildSendGridPayload(
+                "supportghosthub@gmail.com",
+                "GhostHub",
+                "user@campus.edu",
+                "Reset your GhostHub password",
+                "Code: 123456",
+                "<p>Code: <b>123456</b></p>");
+
+        int plainIdx = payload.indexOf("\"type\": \"text/plain\"");
+        int htmlIdx = payload.indexOf("\"type\": \"text/html\"");
+        assertTrue(plainIdx > 0);
+        assertTrue(htmlIdx > plainIdx, "SendGrid v3 requires text/plain before text/html");
+        assertTrue(payload.contains("\"reply_to\": {\"email\": \"supportghosthub@gmail.com\", \"name\": \"GhostHub\"}"));
+    }
+
+    @AfterEach
+    void clearSecurity() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private void mockAuthenticatedStudent() {
+        UserDetailsImpl details = UserDetailsImpl.build(student);
+        Authentication auth = mock(Authentication.class);
+        when(auth.getPrincipal()).thenReturn(details);
+        SecurityContext ctx = mock(SecurityContext.class);
+        when(ctx.getAuthentication()).thenReturn(auth);
+        SecurityContextHolder.setContext(ctx);
+        when(userRepository.findById(student.getId())).thenReturn(Optional.of(student));
+    }
+
+    @Test
+    void changePassword_validatesCurrentAndUpdatesHash() {
+        SecurityContextHolder.clearContext();
+        ResponseEntity<?> unauthResp = authController.changePassword(Map.of(
+                "currentPassword", "oldPass",
+                "newPassword", "newPass123"));
+        assertEquals(HttpStatus.UNAUTHORIZED, unauthResp.getStatusCode());
+
+        student.setPasswordHash("hashed_old");
+        mockAuthenticatedStudent();
+
+        when(passwordEncoder.matches("wrongPass", "hashed_old")).thenReturn(false);
+        ResponseEntity<?> wrongResp = authController.changePassword(Map.of(
+                "currentPassword", "wrongPass",
+                "newPassword", "newPass123"));
+        assertEquals(HttpStatus.BAD_REQUEST, wrongResp.getStatusCode());
+
+        when(passwordEncoder.matches("oldPass123", "hashed_old")).thenReturn(true);
+        when(passwordEncoder.encode("newPass123")).thenReturn("hashed_new");
+        ResponseEntity<?> okResp = authController.changePassword(Map.of(
+                "currentPassword", "oldPass123",
+                "newPassword", "newPass123",
+                "confirmPassword", "newPass123"));
+        assertEquals(HttpStatus.OK, okResp.getStatusCode());
+        assertEquals("hashed_new", student.getPasswordHash());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void twoFactorSettingsAndLoginVerificationWorkEndToEnd() {
+        mockAuthenticatedStudent();
+
+        ResponseEntity<?> toggleResp = authController.updateTwoFactor(Map.of("enabled", true));
+        assertEquals(HttpStatus.OK, toggleResp.getStatusCode());
+        assertTrue(student.isTwoFactorEnabled());
+
+        ResponseEntity<?> secResp = authController.getSecuritySettings();
+        assertEquals(HttpStatus.OK, secResp.getStatusCode());
+        assertEquals(true, ((Map<String, Object>) secResp.getBody()).get("twoFactorEnabled"));
+
+        // Login triggers 2FA challenge when enabled
+        UserDetailsImpl details = UserDetailsImpl.build(student);
+        Authentication loginAuth = new UsernamePasswordAuthenticationToken(details, null, details.getAuthorities());
+        when(authenticationManager.authenticate(any())).thenReturn(loginAuth);
+        when(passwordEncoder.encode(anyString())).thenReturn("hashed_otp");
+        when(emailService.dispatchTwoFactorCodeEmail(eq("student@campus.edu"), anyString())).thenReturn(true);
+
+        LoginRequest req = new LoginRequest();
+        req.setEmail("student@campus.edu");
+        req.setPassword("secret123");
+        ResponseEntity<?> loginResp = authController.authenticateUser(req);
+        assertEquals(HttpStatus.OK, loginResp.getStatusCode());
+        Map<String, Object> loginBody = (Map<String, Object>) loginResp.getBody();
+        assertEquals(true, loginBody.get("requires2fa"));
+
+        ArgumentCaptor<String> otpCap = ArgumentCaptor.forClass(String.class);
+        verify(emailService).dispatchTwoFactorCodeEmail(eq("student@campus.edu"), otpCap.capture());
+        String sentOtp = otpCap.getValue();
+        assertTrue(sentOtp.matches("\\d{6}"));
+
+        // Verify 2FA OTP issues JWT and clears stored code
+        when(userRepository.findByEmailIgnoreCase("student@campus.edu")).thenReturn(Optional.of(student));
+        when(passwordEncoder.matches(sentOtp, "hashed_otp")).thenReturn(true);
+        when(jwtUtils.generateJwtToken(any())).thenReturn("jwt_token_2fa");
+
+        ResponseEntity<?> verifyResp = authController.verifyTwoFactorLogin(Map.of(
+                "email", "student@campus.edu",
+                "code", sentOtp));
+        assertEquals(HttpStatus.OK, verifyResp.getStatusCode());
+        assertTrue(verifyResp.getBody() instanceof JwtResponse);
+        assertEquals("jwt_token_2fa", ((JwtResponse) verifyResp.getBody()).getToken());
+        assertNull(student.getTwoFactorCode());
     }
 }

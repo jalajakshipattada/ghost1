@@ -202,7 +202,7 @@ class NotificationServiceTest {
 
         when(userRepository.findById(101L)).thenReturn(Optional.of(alice));
         notificationService.notifyMessageReaction("COMMUNITY", 101L, 102L, "ShadowOwl", "❤️", "https://cdn/vid.mp4", "VIDEO", 10L, "CSE");
-        notificationService.notifyMessageReaction("DIRECT", 101L, 102L, "Bob Real", "🔥", "https://cdn/vid.mp4", "VIDEO", 102L, null);
+        notificationService.notifyMessageReaction("DIRECT", 101L, 102L, "Bob Real", "🔥", "https://cdn/img.jpg", "IMAGE", 102L, null);
         notificationService.notifyMessageReaction("GHOST", 101L, 102L, "ShadowOwl", "😂", "Hey", "TEXT", 102L, null);
 
         ArgumentCaptor<List<AppNotification>> cap = ArgumentCaptor.forClass(List.class);
@@ -216,14 +216,17 @@ class NotificationServiceTest {
         AppNotification commReact = calls.get(1).get(0);
         assertEquals("SECTION_CHAT", commReact.getType());
         assertTrue(commReact.getTitle().contains("ShadowOwl reacted ❤️ to your video"));
+        assertEquals("Tap to view your video", commReact.getBody());
 
         AppNotification directReact = calls.get(2).get(0);
         assertEquals("DM", directReact.getType());
-        assertTrue(directReact.getTitle().contains("Bob Real reacted 🔥 to your video"));
+        assertTrue(directReact.getTitle().contains("Bob Real reacted 🔥 to your photo"));
+        assertEquals("Tap to view your photo", directReact.getBody());
 
         AppNotification ghostReact = calls.get(3).get(0);
         assertEquals("GHOST_CHAT", ghostReact.getType());
         assertTrue(ghostReact.getTitle().contains("ShadowOwl reacted 😂 to your message"));
+        assertEquals("Hey", ghostReact.getBody());
         assertFalse(ghostReact.getTitle().contains("Bob Real"));
     }
 

@@ -173,6 +173,25 @@ class PasswordResetEmailFlowTest {
         assertTrue(plainIdx > 0);
         assertTrue(htmlIdx > plainIdx, "SendGrid v3 requires text/plain before text/html");
         assertTrue(payload.contains("\"reply_to\": {\"email\": \"supportghosthub@gmail.com\", \"name\": \"GhostHub\"}"));
+        assertTrue(payload.contains("\"click_tracking\": {\"enable\": false, \"enable_text\": false}"));
+        assertTrue(payload.contains("\"open_tracking\": {\"enable\": false}"));
+    }
+
+    @Test
+    void buildAppsScriptPayload_includesSecretFromNameAndResetBody() {
+        String payload = EmailService.buildAppsScriptPayload(
+                "my-secret-123",
+                "GhostHub",
+                "user@campus.edu",
+                "Reset your GhostHub password",
+                "Code: 123456",
+                "<p>Code: <b>123456</b></p>");
+
+        assertTrue(payload.contains("\"secret\": \"my-secret-123\""));
+        assertTrue(payload.contains("\"fromName\": \"GhostHub\""));
+        assertTrue(payload.contains("\"to\": \"user@campus.edu\""));
+        assertTrue(payload.contains("\"subject\": \"Reset your GhostHub password\""));
+        assertTrue(payload.contains("\"text\": \"Code: 123456\""));
     }
 
     @AfterEach

@@ -13,6 +13,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Optional;
 
 @Slf4j
 @Service
@@ -29,6 +30,12 @@ public class EmailService {
 
     @Value("${sendgrid.api.key:${SENDGRID_API_KEY:}}")
     private String sendGridApiKey;
+
+    @Value("${google.apps.script.url:${GOOGLE_APPS_SCRIPT_URL:}}")
+    private String googleAppsScriptUrl;
+
+    @Value("${google.apps.script.secret:${GOOGLE_APPS_SCRIPT_SECRET:}}")
+    private String googleAppsScriptSecret;
 
     /**
      * Send Welcome Greeting Email with full Terms & Conditions upon registration
@@ -160,8 +167,31 @@ public class EmailService {
                 ? plainTextContent
                 : htmlToPlainText(htmlContent);
         String resolvedSendGridKey = sendGridApiKey != null ? sendGridApiKey.trim() : "";
+        String resolvedAppsScriptUrl = googleAppsScriptUrl != null ? googleAppsScriptUrl.trim() : "";
+        String resolvedAppsScriptSecret = googleAppsScriptSecret != null ? googleAppsScriptSecret.trim() : "";
 
-        // Priority 1: SendGrid HTTPS REST API (Works everywhere, never blocked on Render)
+        // Priority 1: Google Apps Script HTTPS Mail Bridge (Official Google servers -> Primary Inbox, bypasses Render SMTP block)
+        if (!resolvedAppsScriptUrl.isEmpty() && resolvedAppsScriptUrl.startsWith("https://")) {
+            try {
+                boolean sent = sendViaGoogleAppsScript(
+                        resolvedAppsScriptUrl,
+                        resolvedAppsScriptSecret,
+                        resolvedFromName,
+                        cleanToEmail,
+                        subject,
+                        resolvedPlainText,
+                        htmlContent);
+                if (sent) {
+                    log.info("Email successfully sent via Google Apps Script (Gmail) to {}", cleanToEmail);
+                    return true;
+                }
+            } catch (Exception e) {
+                log.warn("Google Apps Script mail bridge failed ({}), falling back to SendGrid/SMTP: {}",
+                        e.getMessage(), cleanToEmail);
+            }
+        }
+
+        // Priority 2: SendGrid HTTPS REST API (Port 443)
         if (!resolvedSendGridKey.isEmpty() && resolvedSendGridKey.startsWith("SG.")) {
             try {
                 boolean sent = sendViaSendGridHttpsApi(
@@ -190,6 +220,79 @@ public class EmailService {
             log.error("SMTP sending failed for {}: {}", cleanToEmail, e.getMessage());
             return false;
         }
+    }
+
+    private boolean sendViaGoogleAppsScript(
+            String scriptUrl,
+            String secret,
+            String fromName,
+            String toEmail,
+            String subject,
+            String plainTextContent,
+            String htmlContent) throws Exception {
+        String jsonPayload = buildAppsScriptPayload(
+                secret, fromName, toEmail, subject, plainTextContent, htmlContent);
+
+        HttpClient client = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
+
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(scriptUrl))
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(15))
+                .POST(HttpRequest.BodyPublishers.ofString(jsonPayload))
+                .build();
+
+        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        int code = response.statusCode();
+        String body = response.body() != null ? response.body() : "";
+
+        if ((code == 301 || code == 302 || code == 303 || code == 307 || code == 308)) {
+            Optional<String> location = response.headers().firstValue("Location");
+            if (location.isPresent() && !location.get().isBlank()) {
+                HttpRequest followReq = HttpRequest.newBuilder()
+                        .uri(URI.create(location.get()))
+                        .timeout(Duration.ofSeconds(10))
+                        .GET()
+                        .build();
+                HttpResponse<String> followResp = client.send(followReq, HttpResponse.BodyHandlers.ofString());
+                code = followResp.statusCode();
+                body = followResp.body() != null ? followResp.body() : "";
+            }
+        }
+
+        if (code >= 200 && code < 300) {
+            if (body.contains("\"ok\":false") || body.contains("\"ok\": false")) {
+                log.error("Google Apps Script rejected email send: {}", body);
+                return false;
+            }
+            return true;
+        }
+        log.error("Google Apps Script returned status {}: {}", code, body);
+        return false;
+    }
+
+    public static String buildAppsScriptPayload(
+            String secret,
+            String fromName,
+            String toEmail,
+            String subject,
+            String plainTextContent,
+            String htmlContent) {
+        String safePlain = (plainTextContent != null && !plainTextContent.isBlank())
+                ? plainTextContent
+                : htmlToPlainText(htmlContent);
+        String safeHtml = (htmlContent != null && !htmlContent.isBlank()) ? htmlContent : safePlain;
+        return "{"
+                + "\"secret\": \"" + escapeJson(secret != null ? secret : "") + "\","
+                + "\"fromName\": \"" + escapeJson(fromName != null && !fromName.isBlank() ? fromName : "GhostHub") + "\","
+                + "\"to\": \"" + escapeJson(toEmail) + "\","
+                + "\"subject\": \"" + escapeJson(subject) + "\","
+                + "\"text\": \"" + escapeJson(safePlain) + "\","
+                + "\"html\": \"" + escapeJson(safeHtml) + "\""
+                + "}";
     }
 
     /**
@@ -243,6 +346,7 @@ public class EmailService {
                 + "\"from\": {\"email\": \"" + escapeJson(resolvedFromEmail) + "\", \"name\": \"" + escapeJson(resolvedFromName) + "\"},"
                 + "\"reply_to\": {\"email\": \"" + escapeJson(resolvedFromEmail) + "\", \"name\": \"" + escapeJson(resolvedFromName) + "\"},"
                 + "\"subject\": \"" + escapeJson(subject) + "\","
+                + "\"tracking_settings\": {\"click_tracking\": {\"enable\": false, \"enable_text\": false}, \"open_tracking\": {\"enable\": false}},"
                 + "\"content\": ["
                 + "{\"type\": \"text/plain\", \"value\": \"" + escapeJson(safePlain) + "\"},"
                 + "{\"type\": \"text/html\", \"value\": \"" + escapeJson(safeHtml) + "\"}"

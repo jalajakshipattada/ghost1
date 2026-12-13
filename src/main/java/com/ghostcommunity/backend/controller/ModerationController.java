@@ -79,11 +79,13 @@ public class ModerationController {
                     if (content == null || content.isBlank()) {
                         content = post.getContent();
                     }
-                    if (mediaUrl == null) {
-                        mediaUrl = post.getImageUrl();
+                    String postVideoUrl = post.getVideoUrl() != null ? post.getVideoUrl().trim() : "";
+                    String postImageUrl = post.getImageUrl() != null ? post.getImageUrl().trim() : "";
+                    if (mediaUrl == null || mediaUrl.isBlank()) {
+                        mediaUrl = !postVideoUrl.isEmpty() ? postVideoUrl : (!postImageUrl.isEmpty() ? postImageUrl : null);
                     }
                     if (mediaUrl != null && !mediaUrl.isBlank()) {
-                        mediaType = "IMAGE";
+                        mediaType = !postVideoUrl.isEmpty() ? "VIDEO" : "IMAGE";
                     }
                     if (sectionName == null && post.getCollege() != null) {
                         sectionName = post.getCollege().getName();
@@ -103,8 +105,8 @@ public class ModerationController {
                     if (mediaType == null || "TEXT".equalsIgnoreCase(mediaType)) {
                         mediaType = dm.getMessageType();
                     }
-                    if (mediaUrl == null && content != null && content.startsWith("http")) {
-                        mediaUrl = content;
+                    if ((mediaUrl == null || mediaUrl.isBlank()) && content != null && content.startsWith("http")) {
+                        mediaUrl = content.split("\\r?\\n", 2)[0].trim();
                     }
                 }
             }
@@ -121,8 +123,8 @@ public class ModerationController {
                     if (mediaType == null || "TEXT".equalsIgnoreCase(mediaType)) {
                         mediaType = reportedMessage.getMessageType();
                     }
-                    if (mediaUrl == null && content != null && content.startsWith("http")) {
-                        mediaUrl = content;
+                    if ((mediaUrl == null || mediaUrl.isBlank()) && content != null && content.startsWith("http")) {
+                        mediaUrl = content.split("\\r?\\n", 2)[0].trim();
                     }
                     if (sectionName == null && reportedMessage.getDestinationSection() != null) {
                         sectionName = reportedMessage.getDestinationSection().getName();
@@ -131,17 +133,42 @@ public class ModerationController {
             }
         }
 
-        // Auto-detect media type and url from content if URL provided
+        // Normalize mediaUrl to first line only (strip trailing \n caption) and detect media type accurately
+        if (mediaUrl != null && mediaUrl.contains("\n")) {
+            mediaUrl = mediaUrl.split("\\r?\\n", 2)[0].trim();
+        }
         if (content != null && content.startsWith("http")) {
-            if (mediaUrl == null) mediaUrl = content;
-            String lower = content.toLowerCase();
-            if (lower.contains(".mp4") || lower.contains(".mov") || lower.contains(".webm") || lower.contains("/video/")) {
-                mediaType = "VIDEO";
-            } else if (lower.contains(".mp3") || lower.contains(".wav") || lower.contains(".m4a") || lower.contains(".ogg") || lower.contains("audio")) {
+            String firstLine = content.split("\\r?\\n", 2)[0].trim();
+            if (mediaUrl == null || mediaUrl.isBlank()) {
+                mediaUrl = firstLine;
+            }
+            String lower = firstLine.toLowerCase();
+            String urlNoQuery = lower.contains("?") ? lower.substring(0, lower.indexOf('?')) : lower;
+            if (urlNoQuery.endsWith(".m4a") || urlNoQuery.endsWith(".aac") || urlNoQuery.endsWith(".mp3")
+                    || urlNoQuery.endsWith(".wav") || urlNoQuery.endsWith(".ogg") || urlNoQuery.endsWith(".opus")
+                    || lower.contains("/voice_") || lower.contains("voice_") || lower.contains("/raw/upload/")) {
                 mediaType = "AUDIO";
-            } else if (lower.contains(".jpg") || lower.contains(".jpeg") || lower.contains(".png") || lower.contains(".webp") || lower.contains(".gif") || lower.contains("/image/")) {
+            } else if (urlNoQuery.endsWith(".mp4") || urlNoQuery.endsWith(".mov") || urlNoQuery.endsWith(".webm")
+                    || urlNoQuery.endsWith(".mkv") || urlNoQuery.endsWith(".avi") || lower.contains("/video/upload/")) {
+                mediaType = "VIDEO";
+            } else if (urlNoQuery.endsWith(".jpg") || urlNoQuery.endsWith(".jpeg") || urlNoQuery.endsWith(".png")
+                    || urlNoQuery.endsWith(".webp") || urlNoQuery.endsWith(".gif") || lower.contains("/image/")) {
                 mediaType = "IMAGE";
             }
+        } else if (content != null && content.contains("[POST_SHARE]") && (mediaUrl == null || mediaUrl.isBlank())) {
+            try {
+                String jsonPart = content.substring(content.indexOf("[POST_SHARE]") + "[POST_SHARE]".length()).trim();
+                Map<String, Object> parsed = org.springframework.boot.json.JsonParserFactory.getJsonParser().parseMap(jsonPart);
+                String shareVideo = parsed.get("videoUrl") != null ? parsed.get("videoUrl").toString().trim() : "";
+                String shareImage = parsed.get("imageUrl") != null ? parsed.get("imageUrl").toString().trim() : "";
+                if (!shareVideo.isEmpty()) {
+                    mediaUrl = shareVideo;
+                    mediaType = "VIDEO";
+                } else if (!shareImage.isEmpty()) {
+                    mediaUrl = shareImage;
+                    mediaType = "IMAGE";
+                }
+            } catch (Exception ignored) {}
         }
 
         // Fallback: lookup user if senderId or senderGhostName passed

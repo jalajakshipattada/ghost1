@@ -512,4 +512,70 @@ class ReportModerationTest {
         assertEquals(200, res.getStatusCode().value());
         verify(jdbcTemplate, atLeastOnce()).execute(contains("TRUNCATE TABLE"));
     }
+
+    @Test
+    void testReportPostVideoAndCaptionedImageAndPostShare_ExtractCleanMediaUrl() {
+        when(userRepository.findById(1L)).thenReturn(Optional.of(reporter));
+        // 1. Feed VIDEO post report
+        Post videoPost = Post.builder()
+                .id(301L)
+                .author(reportedUser)
+                .college(testCollege)
+                .content("Campus fest teaser")
+                .videoUrl("https://res.cloudinary.com/demo/video/upload/v1/fest.mp4")
+                .build();
+        when(postRepository.findById(301L)).thenReturn(Optional.of(videoPost));
+        when(reportRepository.save(any(Report.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        ResponseEntity<?> resVideo = moderationController.reportAnyMessage(Map.of(
+                "messageId", 301L,
+                "chatType", "POST",
+                "reason", "Inappropriate"
+        ));
+        assertEquals(200, resVideo.getStatusCode().value());
+
+        ArgumentCaptor<Report> cap = ArgumentCaptor.forClass(Report.class);
+        verify(reportRepository, times(1)).save(cap.capture());
+        assertEquals("https://res.cloudinary.com/demo/video/upload/v1/fest.mp4", cap.getValue().getMediaUrl());
+        assertEquals("VIDEO", cap.getValue().getMediaType());
+
+        // 2. Community image with caption separates URL from caption cleanly
+        Message imgMsg = Message.builder()
+                .id(302L)
+                .author(reportedUser)
+                .destinationSection(testSection)
+                .messageType("IMAGE")
+                .content("https://res.cloudinary.com/demo/image/upload/v1/pic.jpg\nLook at this caption")
+                .build();
+        when(messageRepository.findById(302L)).thenReturn(Optional.of(imgMsg));
+
+        moderationController.reportAnyMessage(Map.of(
+                "messageId", 302L,
+                "chatType", "COMMUNITY",
+                "reason", "Spam"
+        ));
+        verify(reportRepository, times(2)).save(cap.capture());
+        assertEquals("https://res.cloudinary.com/demo/image/upload/v1/pic.jpg", cap.getValue().getMediaUrl());
+        assertEquals("IMAGE", cap.getValue().getMediaType());
+        assertTrue(cap.getValue().getMessageContent().contains("Look at this caption"));
+
+        // 3. [POST_SHARE] video extracts videoUrl cleanly
+        Message shareMsg = Message.builder()
+                .id(303L)
+                .author(reportedUser)
+                .destinationSection(testSection)
+                .messageType("POST_SHARE")
+                .content("[POST_SHARE]{\"postId\":32,\"videoUrl\":\"https://res.cloudinary.com/demo/video/upload/v1/clip.mp4\",\"caption\":\"launching soon\"}")
+                .build();
+        when(messageRepository.findById(303L)).thenReturn(Optional.of(shareMsg));
+
+        moderationController.reportAnyMessage(Map.of(
+                "messageId", 303L,
+                "chatType", "COMMUNITY",
+                "reason", "Explicit"
+        ));
+        verify(reportRepository, times(3)).save(cap.capture());
+        assertEquals("https://res.cloudinary.com/demo/video/upload/v1/clip.mp4", cap.getValue().getMediaUrl());
+        assertEquals("VIDEO", cap.getValue().getMediaType());
+    }
 }

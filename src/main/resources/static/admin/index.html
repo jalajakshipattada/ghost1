@@ -534,46 +534,111 @@
       }
     }
 
+    function detectReportedMediaKind(url, explicitType) {
+      const type = (explicitType || '').toUpperCase();
+      const lower = (url || '').toLowerCase();
+      const urlNoQuery = lower.split('?')[0];
+      const isAudio = type === 'AUDIO' || type === 'VOICE'
+        || urlNoQuery.endsWith('.mp3') || urlNoQuery.endsWith('.wav') || urlNoQuery.endsWith('.m4a')
+        || urlNoQuery.endsWith('.aac') || urlNoQuery.endsWith('.ogg') || urlNoQuery.endsWith('.opus')
+        || lower.includes('/voice_') || lower.includes('voice_') || lower.includes('/raw/upload/');
+      const isVideo = !isAudio && (type === 'VIDEO'
+        || urlNoQuery.endsWith('.mp4') || urlNoQuery.endsWith('.mov') || urlNoQuery.endsWith('.webm')
+        || urlNoQuery.endsWith('.mkv') || lower.includes('/video/upload/'));
+      const isImage = !isAudio && !isVideo && (type === 'IMAGE'
+        || urlNoQuery.endsWith('.jpg') || urlNoQuery.endsWith('.jpeg') || urlNoQuery.endsWith('.png')
+        || urlNoQuery.endsWith('.webp') || urlNoQuery.endsWith('.gif') || lower.includes('/image/upload/'));
+      return { isAudio, isVideo, isImage };
+    }
+
+    function buildMediaPreviewBlock(url, kind) {
+      const safeUrl = escapeHtml(url);
+      if (kind.isVideo) {
+        return `
+          <div style="margin-top: 8px;">
+            <span style="display: block; font-size: 11px; color: var(--accent-cyan); font-weight: 700; margin-bottom: 6px;">📹 REPORTED VIDEO:</span>
+            <video src="${safeUrl}" controls playsinline preload="metadata" style="max-width: 100%; max-height: 280px; border-radius: 10px; background: #000; border: 1px solid var(--border); display: block;"></video>
+          </div>`;
+      }
+      if (kind.isAudio) {
+        return `
+          <div style="margin-top: 8px;">
+            <span style="display: block; font-size: 11px; color: var(--accent-cyan); font-weight: 700; margin-bottom: 6px;">🎙️ REPORTED AUDIO / VOICE NOTE:</span>
+            <audio src="${safeUrl}" controls preload="metadata" style="width: 100%; max-width: 440px; outline: none;"></audio>
+          </div>`;
+      }
+      if (kind.isImage) {
+        return `
+          <div style="margin-top: 8px;">
+            <span style="display: block; font-size: 11px; color: var(--accent-cyan); font-weight: 700; margin-bottom: 6px;">🖼️ REPORTED IMAGE (click to view full):</span>
+            <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" title="Click to view full image">
+              <img src="${safeUrl}" alt="Reported image" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';" style="max-width: 100%; max-height: 280px; border-radius: 10px; border: 1px solid var(--border); object-fit: contain; cursor: pointer; display: block;" />
+              <div style="display:none; padding: 10px 12px; border-radius: 8px; background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.3); color: #fca5a5; font-size: 12px;">⚠️ Image unavailable or removed from storage</div>
+            </a>
+          </div>`;
+      }
+      return '';
+    }
+
     function renderReportedMedia(r) {
-      const raw = (r.mediaUrl || r.messageContent || '').trim();
-      const type = (r.mediaType || '').toUpperCase();
-      const isHttp = raw.startsWith('http://') || raw.startsWith('https://');
+      const msgContent = (r.messageContent || '').trim();
 
-      let isVideo = type === 'VIDEO' || raw.includes('.mp4') || raw.includes('.mov') || raw.includes('.webm') || raw.includes('/video/upload/');
-      let isAudio = type === 'AUDIO' || raw.includes('.mp3') || raw.includes('.wav') || raw.includes('.m4a') || raw.includes('.ogg') || raw.includes('/raw/upload/') || raw.toLowerCase().includes('audio');
-      let isImage = type === 'IMAGE' || raw.includes('.jpg') || raw.includes('.jpeg') || raw.includes('.png') || raw.includes('.webp') || raw.includes('.gif') || (!isVideo && !isAudio && raw.includes('/image/upload/'));
+      // 1. Handle shared post cards ([POST_SHARE]{...} or [POST_UNAVAILABLE]{...})
+      if (msgContent.includes('[POST_SHARE]') || msgContent.includes('[POST_UNAVAILABLE]')) {
+        const marker = msgContent.includes('[POST_SHARE]') ? '[POST_SHARE]' : '[POST_UNAVAILABLE]';
+        const jsonStart = msgContent.indexOf(marker) + marker.length;
+        try {
+          const share = JSON.parse(msgContent.slice(jsonStart).trim());
+          const shareVideo = (share.videoUrl || '').trim();
+          const shareImage = (share.imageUrl || '').trim();
+          const shareUrl = shareVideo || shareImage || (r.mediaUrl || '').split(/\r?\n/)[0].trim();
+          const shareType = shareVideo ? 'VIDEO' : (shareImage ? 'IMAGE' : (share.mediaType || r.mediaType || ''));
+          const shareCaption = (share.caption || share.message || '').trim();
+          const authorLabel = share.authorName ? `Shared Post by ${escapeHtml(share.authorName)}` : 'Shared Post';
+          const sharerLabel = share.sharedByName ? ` · Shared by ${escapeHtml(share.sharedByName)}` : '';
 
-      let mediaHtml = '';
-      if (isHttp) {
-        if (isVideo) {
-          mediaHtml = `
-            <div style="margin-top: 10px;">
-              <span style="display: block; font-size: 11px; color: var(--accent-cyan); font-weight: 700; margin-bottom: 4px;">📹 REPORTED VIDEO:</span>
-              <video src="${raw}" controls playsinline preload="metadata" style="max-width: 100%; max-height: 280px; border-radius: 10px; background: #000; border: 1px solid var(--border); display: block;"></video>
-            </div>`;
-        } else if (isAudio) {
-          mediaHtml = `
-            <div style="margin-top: 10px;">
-              <span style="display: block; font-size: 11px; color: var(--accent-cyan); font-weight: 700; margin-bottom: 4px;">🎙️ REPORTED AUDIO / VOICE NOTE:</span>
-              <audio src="${raw}" controls preload="metadata" style="width: 100%; max-width: 440px; outline: none;"></audio>
-            </div>`;
-        } else if (isImage) {
-          mediaHtml = `
-            <div style="margin-top: 10px;">
-              <span style="display: block; font-size: 11px; color: var(--accent-cyan); font-weight: 700; margin-bottom: 4px;">🖼️ REPORTED IMAGE (click to view full):</span>
-              <a href="${raw}" target="_blank" title="Click to view full image">
-                <img src="${raw}" alt="Reported content" style="max-width: 100%; max-height: 280px; border-radius: 10px; border: 1px solid var(--border); object-fit: contain; cursor: pointer; display: block;" />
-              </a>
-            </div>`;
+          let html = `<div style="font-size: 11.5px; color: var(--accent-cyan); font-weight: 700; margin-bottom: 6px;">📌 ${authorLabel}${sharerLabel}</div>`;
+          if (shareCaption) {
+            html += `<div style="font-size: 13.5px; color: #fff; line-height: 1.45; margin-bottom: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.04); border: 1px solid var(--border); white-space: pre-wrap;">${escapeHtml(shareCaption)}</div>`;
+          }
+          if (shareUrl && (shareUrl.startsWith('http://') || shareUrl.startsWith('https://'))) {
+            html += buildMediaPreviewBlock(shareUrl, detectReportedMediaKind(shareUrl, shareType));
+          }
+          return html;
+        } catch (e) {
+          // Fallback cleanly if malformed JSON
         }
       }
 
-      let textContent = '';
-      if (r.messageContent) {
-        if (!r.messageContent.startsWith('http') || (!isVideo && !isAudio && !isImage)) {
-          textContent = `<div style="font-size: 14px; color: #fff; line-height: 1.4; word-break: break-word;">${r.messageContent}</div>`;
-        }
+      // 2. Split clean URL (first line) from any caption text after newline
+      const rawMedia = (r.mediaUrl || '').trim();
+      const contentLines = msgContent ? msgContent.split(/\r?\n/) : [];
+      const contentStartsWithUrl = contentLines.length > 0 && (contentLines[0].trim().startsWith('http://') || contentLines[0].trim().startsWith('https://'));
+
+      let urlPart = '';
+      if (rawMedia) {
+        urlPart = rawMedia.split(/\r?\n/)[0].trim();
+      } else if (contentStartsWithUrl) {
+        urlPart = contentLines[0].trim();
       }
+
+      let captionPart = '';
+      if (contentStartsWithUrl) {
+        captionPart = contentLines.slice(1).join('\n').trim();
+      } else if (msgContent) {
+        captionPart = msgContent
+          .replace(/\[DIRECT[^\]]*\]/g, '')
+          .replace(/\[GHOST\]/g, '')
+          .replace(/\[OFFICIAL ADMIN\]/g, '')
+          .trim();
+      }
+
+      const isHttp = urlPart.startsWith('http://') || urlPart.startsWith('https://');
+      const kind = detectReportedMediaKind(urlPart, r.mediaType);
+      const mediaHtml = isHttp ? buildMediaPreviewBlock(urlPart, kind) : '';
+      const textContent = captionPart
+        ? `<div style="font-size: 14px; color: #fff; line-height: 1.45; word-break: break-word; white-space: pre-wrap; margin-bottom: ${mediaHtml ? '8px' : '0'};">${escapeHtml(captionPart)}</div>`
+        : '';
 
       if (!mediaHtml && !textContent) {
         return '<div style="color: var(--muted); font-style: italic;">[No content preview]</div>';

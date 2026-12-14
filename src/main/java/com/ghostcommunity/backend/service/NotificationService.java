@@ -493,6 +493,54 @@ public class NotificationService {
         deliverToUsers(recipients, "COLLEGE_CHAT", title, body, String.valueOf(collegeId), "COLLEGE", ghost, data);
     }
 
+    @Async
+    public void notifyPollVote(
+            Long pollAuthorId,
+            Long voterId,
+            String voterGhostName,
+            String pollQuestion,
+            String optionText,
+            Long sectionId,
+            String sectionName,
+            Long collegeId) {
+        if (pollAuthorId == null || voterId == null || pollAuthorId.equals(voterId)) {
+            return;
+        }
+        User author = userRepository.findById(pollAuthorId).orElse(null);
+        if (author == null) {
+            return;
+        }
+        String ghost = (voterGhostName != null && !voterGhostName.isBlank()) ? voterGhostName.trim() : "Ghost";
+        String type = sectionId != null ? "SECTION_CHAT" : "COLLEGE_CHAT";
+        String chatMode = sectionId != null ? "SECTION" : "COLLEGE";
+        String routeTargetId = sectionId != null
+                ? String.valueOf(sectionId)
+                : (collegeId != null ? String.valueOf(collegeId) : "0");
+        String prefix = (sectionName != null && !sectionName.isBlank())
+                ? ("#" + sectionName.trim() + " • ")
+                : "\uD83D\uDCCA Poll • ";
+        String title = prefix + ghost + " voted on your poll";
+        String cleanOption = (optionText != null && !optionText.isBlank()) ? optionText.trim() : "";
+        String cleanQuestion = (pollQuestion != null && !pollQuestion.isBlank()) ? pollQuestion.trim() : "your poll";
+        String body = cleanOption.isEmpty()
+                ? cleanQuestion
+                : ("\"" + cleanOption + "\" • " + cleanQuestion);
+        if (body.length() > 140) {
+            body = body.substring(0, 137) + "...";
+        }
+
+        Map<String, String> data = new HashMap<>();
+        data.put("type", type);
+        data.put("targetId", routeTargetId);
+        data.put("chatMode", chatMode);
+        data.put("senderName", ghost);
+        if (sectionName != null && !sectionName.isBlank()) {
+            data.put("sectionName", sectionName.trim());
+        }
+
+        deliverToUsers(List.of(author), type, title, body, routeTargetId, chatMode, ghost, data);
+    }
+
     void deliverToUsers(
             List<User> rawRecipients,
             String type,

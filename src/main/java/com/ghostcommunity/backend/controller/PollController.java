@@ -4,8 +4,11 @@ import com.ghostcommunity.backend.model.*;
 import com.ghostcommunity.backend.payload.MessageResponse;
 import com.ghostcommunity.backend.repository.*;
 import com.ghostcommunity.backend.security.UserDetailsImpl;
+import com.ghostcommunity.backend.service.NotificationService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
@@ -24,6 +27,15 @@ public class PollController {
     private final PollVoteRepository pollVoteRepository;
     private final UserRepository userRepository;
 
+    @Autowired(required = false)
+    private MessageRepository messageRepository;
+
+    @Autowired(required = false)
+    private SimpMessagingTemplate messagingTemplate;
+
+    @Autowired(required = false)
+    private NotificationService notificationService;
+
     // Lightweight DTO for creating a poll
     public record CreatePollRequest(String question, List<String> options) {}
 
@@ -41,11 +53,15 @@ public class PollController {
             return ResponseEntity.notFound().build();
         }
 
-        List<PollOption> options = pollOptionRepository.findByPollIdOrderByIdAsc(pollId);
+        return ResponseEntity.ok(buildPollPayload(poll, myId, null));
+    }
+
+    private Map<String, Object> buildPollPayload(Poll poll, Long viewerId, String statusMessage) {
+        List<PollOption> options = pollOptionRepository.findByPollIdOrderByIdAsc(poll.getId());
         Long votedOptionId = null;
         boolean hasVoted = false;
-        if (myId != null) {
-            var voteOpt = pollVoteRepository.findByPollIdAndUserId(pollId, myId);
+        if (viewerId != null) {
+            var voteOpt = pollVoteRepository.findByPollIdAndUserId(poll.getId(), viewerId);
             if (voteOpt.isPresent()) {
                 hasVoted = true;
                 votedOptionId = voteOpt.get().getOption() != null ? voteOpt.get().getOption().getId() : null;
@@ -64,13 +80,60 @@ public class PollController {
 
         Map<String, Object> res = new java.util.HashMap<>();
         res.put("id", poll.getId());
+        res.put("pollId", poll.getId());
         res.put("question", poll.getQuestion());
         res.put("options", optionMaps);
         res.put("totalVotes", totalVotes);
         res.put("hasVoted", hasVoted);
         res.put("votedOptionId", votedOptionId);
+        if (statusMessage != null) {
+            res.put("message", statusMessage);
+        }
+        return res;
+    }
 
-        return ResponseEntity.ok(res);
+    private void broadcastAndNotifyPollVote(Poll poll, User voter, PollOption votedOption, boolean isNewVote) {
+        Long sectionId = null;
+        String sectionName = null;
+        Long collegeId = null;
+        if (messageRepository != null) {
+            List<Message> pollMsgs = messageRepository.findPollMessages(poll.getId());
+            if (pollMsgs != null && !pollMsgs.isEmpty()) {
+                Message msg = pollMsgs.get(0);
+                if (msg.getDestinationSection() != null) {
+                    sectionId = msg.getDestinationSection().getId();
+                    sectionName = msg.getDestinationSection().getName();
+                }
+                if (msg.getCollege() != null) {
+                    collegeId = msg.getCollege().getId();
+                }
+            }
+        }
+
+        if (sectionId != null && messagingTemplate != null) {
+            Map<String, Object> payload = buildPollPayload(poll, null, null);
+            payload.put("action", "POLL_UPDATE");
+            payload.remove("hasVoted");
+            payload.remove("votedOptionId");
+            messagingTemplate.convertAndSend("/topic/section/" + sectionId, (Object) payload);
+        }
+
+        if (isNewVote
+                && notificationService != null
+                && poll.getAuthor() != null
+                && poll.getAuthor().getId() != null
+                && !poll.getAuthor().getId().equals(voter.getId())) {
+            notificationService.notifyPollVote(
+                    poll.getAuthor().getId(),
+                    voter.getId(),
+                    voter.getGhostName(),
+                    poll.getQuestion(),
+                    votedOption.getText(),
+                    sectionId,
+                    sectionName,
+                    collegeId
+            );
+        }
     }
 
     @PostMapping("/create")
@@ -144,7 +207,8 @@ public class PollController {
             option.setVoteCount(option.getVoteCount() + 1);
             pollOptionRepository.save(option);
 
-            return ResponseEntity.ok(new MessageResponse("Vote switched successfully!"));
+            broadcastAndNotifyPollVote(poll, user, option, false);
+            return ResponseEntity.ok(buildPollPayload(poll, user.getId(), "Vote switched successfully!"));
         }
 
         // Record the new vote
@@ -159,6 +223,7 @@ public class PollController {
         option.setVoteCount(option.getVoteCount() + 1);
         pollOptionRepository.save(option);
 
-        return ResponseEntity.ok(new MessageResponse("Vote cast successfully!"));
+        broadcastAndNotifyPollVote(poll, user, option, true);
+        return ResponseEntity.ok(buildPollPayload(poll, user.getId(), "Vote cast successfully!"));
     }
 }

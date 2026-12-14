@@ -114,7 +114,7 @@ public class FeedController {
                 || "AD".equalsIgnoreCase(post.getMediaType())
                 || (post.getContent() != null && post.getContent().startsWith("[OFFICIAL ADMIN]"));
         map.put("isAdminPost", isAdminPost);
-        map.put("createdAt", post.getCreatedAt());
+        map.put("createdAt", post.getCreatedAt() != null ? post.getCreatedAt().toString() + "Z" : null);
 
         int score = postLikeRepository.getScoreByPostId(post.getId());
         var myLikeOpt = postLikeRepository.findByPostIdAndUserId(post.getId(), user.getId());

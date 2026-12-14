@@ -6,6 +6,7 @@ import com.ghostcommunity.backend.model.*;
 import com.ghostcommunity.backend.payload.ChatResponsePayload;
 import com.ghostcommunity.backend.repository.*;
 import com.ghostcommunity.backend.security.UserDetailsImpl;
+import com.ghostcommunity.backend.service.NotificationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -198,5 +199,48 @@ class ChatPollAndRejectRevealTest {
         // Verify WebSocket broadcasts sent to both parties
         verify(messagingTemplate).convertAndSend(eq("/topic/user/2"), any(ChatResponsePayload.class));
         verify(messagingTemplate).convertAndSend(eq("/topic/user/1"), any(ChatResponsePayload.class));
+    }
+
+    @Test
+    void testVoteOnPoll_BroadcastsAndNotifiesAuthorWithGhostNameOnly() {
+        MessageRepository mockMsgRepo = mock(MessageRepository.class);
+        NotificationService mockNotif = mock(NotificationService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(pollController, "messageRepository", mockMsgRepo);
+        org.springframework.test.util.ReflectionTestUtils.setField(pollController, "messagingTemplate", messagingTemplate);
+        org.springframework.test.util.ReflectionTestUtils.setField(pollController, "notificationService", mockNotif);
+
+        Section section = Section.builder().id(9L).name("CSD-2022-A").build();
+        College college = College.builder().id(3L).name("Canara").build();
+        Poll poll = Poll.builder().id(77L).question("Canteen meetup?").author(partner).build();
+        PollOption opt1 = PollOption.builder().id(201L).text("Yes").poll(poll).voteCount(0).build();
+        Message pollMsg = Message.builder()
+                .id(300L)
+                .content("[POLL]{\"pollId\":77}")
+                .destinationSection(section)
+                .college(college)
+                .build();
+
+        when(pollRepository.findById(77L)).thenReturn(Optional.of(poll));
+        when(pollOptionRepository.findById(201L)).thenReturn(Optional.of(opt1));
+        when(pollOptionRepository.findByPollIdOrderByIdAsc(77L)).thenReturn(List.of(opt1));
+        when(pollVoteRepository.findByPollIdAndUserId(77L, 1L)).thenReturn(Optional.empty());
+        when(mockMsgRepo.findPollMessages(77L)).thenReturn(List.of(pollMsg));
+
+        ResponseEntity<?> resp = pollController.voteOnPoll(77L, 201L);
+        assertEquals(HttpStatus.OK, resp.getStatusCode());
+
+        // Live WebSocket broadcast to section
+        verify(messagingTemplate).convertAndSend(eq("/topic/section/9"), any(Object.class));
+        // Notification uses me.getGhostName() ONLY (never realName)
+        verify(mockNotif).notifyPollVote(
+                eq(2L),
+                eq(1L),
+                eq(me.getGhostName()),
+                eq("Canteen meetup?"),
+                eq("Yes"),
+                eq(9L),
+                eq("CSD-2022-A"),
+                eq(3L)
+        );
     }
 }

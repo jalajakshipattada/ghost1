@@ -63,6 +63,9 @@ public class Section {
     @Builder.Default
     private Integer rallyWins = 0;
 
+    @Column(name = "profile_image_url", length = 1024)
+    private String profileImageUrl;
+
     public int getMessageCount() {
         return messageCount == null ? 0 : messageCount;
     }

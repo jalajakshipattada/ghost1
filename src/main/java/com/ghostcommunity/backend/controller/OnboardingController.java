@@ -34,7 +34,7 @@ public class OnboardingController {
 
     // Lightweight DTOs to send to the mobile app
     record CollegeDto(Long id, String name) {}
-    record SectionDto(Long id, String name, String chip, Long collegeId, String collegeName, long totalMessages, long memberCount, long onlineCount, long unreadCount) {}
+    record SectionDto(Long id, String name, String chip, Long collegeId, String collegeName, long totalMessages, long memberCount, long onlineCount, long unreadCount, String profileImageUrl) {}
 
     @GetMapping("/colleges")
     public ResponseEntity<List<CollegeDto>> getAllColleges() {
@@ -120,7 +120,8 @@ public class OnboardingController {
                             total,
                             userRepository.countByPrimarySectionIdAndStatus(s.getId(), UserStatus.ACTIVE),
                             presenceService.getOnlineCountForSection(s.getId()),
-                            unread
+                            unread,
+                            s.getProfileImageUrl()
                     );
                 })
                 .toList();

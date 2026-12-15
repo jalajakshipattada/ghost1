@@ -7,6 +7,7 @@ import com.ghostcommunity.backend.model.DirectMessage;
 import com.ghostcommunity.backend.model.User;
 import com.ghostcommunity.backend.model.UserStatus;
 import com.ghostcommunity.backend.payload.ChatResponsePayload;
+import com.ghostcommunity.backend.payload.LoginRequest;
 import com.ghostcommunity.backend.payload.SignupRequest;
 import com.ghostcommunity.backend.repository.DirectMessageRepository;
 import com.ghostcommunity.backend.repository.UserRepository;
@@ -48,6 +49,9 @@ class DirectMessageAndRegistrationTest {
 
     @Mock
     private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+    @Mock
+    private org.springframework.security.authentication.AuthenticationManager authenticationManager;
 
     @Mock
     private Authentication authentication;
@@ -328,5 +332,58 @@ class DirectMessageAndRegistrationTest {
         assertNotNull(body);
         assertEquals("REACTION", body.get("action"));
         assertEquals("GHOST", body.get("chatMode"));
+    }
+
+    @Test
+    void testLogin_ReturnsSpecificErrorForWrongPasswordVsUnknownEmail() {
+        when(authenticationManager.authenticate(any()))
+                .thenThrow(new org.springframework.security.authentication.BadCredentialsException("Bad credentials"));
+
+        // Case 1: Email exists -> wrong password message
+        when(userRepository.existsByEmail("alice@college.edu")).thenReturn(true);
+        LoginRequest wrongPassReq = new LoginRequest();
+        wrongPassReq.setEmail("  Alice@College.edu ");
+        wrongPassReq.setPassword("wrong");
+        ResponseEntity<?> wrongPassResp = authController.authenticateUser(wrongPassReq);
+        assertEquals(HttpStatus.UNAUTHORIZED, wrongPassResp.getStatusCode());
+        assertEquals("Incorrect password. Please try again or use Forgot Password.",
+                ((Map<?, ?>) wrongPassResp.getBody()).get("error"));
+
+        // Case 2: Email does not exist -> account not found message
+        when(userRepository.existsByEmail("unknown@college.edu")).thenReturn(false);
+        when(userRepository.findByEmailIgnoreCase("unknown@college.edu")).thenReturn(Optional.empty());
+        LoginRequest unknownReq = new LoginRequest();
+        unknownReq.setEmail("unknown@college.edu");
+        unknownReq.setPassword("secret");
+        ResponseEntity<?> unknownResp = authController.authenticateUser(unknownReq);
+        assertEquals(HttpStatus.UNAUTHORIZED, unknownResp.getStatusCode());
+        assertEquals("No Ghost account found with this email. Please register first.",
+                ((Map<?, ?>) unknownResp.getBody()).get("error"));
+    }
+
+    @Test
+    void testRegistration_NormalizesEmailBeforeDuplicateCheckAndCachesUserCount() {
+        SignupRequest req1 = new SignupRequest();
+        req1.setEmail("  MixedCase@College.edu ");
+        req1.setPassword("securePass123");
+        req1.setRealName("Test Student");
+
+        when(userRepository.existsByEmail("mixedcase@college.edu")).thenReturn(false);
+        when(userRepository.count()).thenReturn(10L);
+        when(passwordEncoder.encode(any())).thenReturn("hash");
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        ResponseEntity<?> r1 = authController.registerUser(req1);
+        assertEquals(HttpStatus.OK, r1.getStatusCode());
+
+        SignupRequest req2 = new SignupRequest();
+        req2.setEmail("second@college.edu");
+        req2.setPassword("securePass123");
+        req2.setRealName("Second Student");
+        when(userRepository.existsByEmail("second@college.edu")).thenReturn(false);
+
+        ResponseEntity<?> r2 = authController.registerUser(req2);
+        assertEquals(HttpStatus.OK, r2.getStatusCode());
+        verify(userRepository, times(1)).count();
     }
 }

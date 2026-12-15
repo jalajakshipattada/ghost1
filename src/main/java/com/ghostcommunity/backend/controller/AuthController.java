@@ -11,9 +11,12 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -43,6 +46,7 @@ public class AuthController {
     private String appBaseUrl;
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private volatile boolean hasExistingUsers = false;
 
     private String resolveAppBaseUrl() {
         if (appBaseUrl == null || appBaseUrl.isBlank()) {
@@ -80,9 +84,10 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<?> authenticateUser(@Valid @RequestBody LoginRequest loginRequest) {
+        String cleanEmail = loginRequest.getEmail() != null ? loginRequest.getEmail().trim().toLowerCase() : "";
         try {
             Authentication authentication = authenticationManager.authenticate(
-                    new UsernamePasswordAuthenticationToken(loginRequest.getEmail().trim(), loginRequest.getPassword()));
+                    new UsernamePasswordAuthenticationToken(cleanEmail, loginRequest.getPassword()));
 
             UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
             User user = userRepository.findById(userDetails.getId()).orElseThrow();
@@ -107,9 +112,23 @@ public class AuthController {
             SecurityContextHolder.getContext().setAuthentication(authentication);
             String jwt = jwtUtils.generateJwtToken(authentication);
             return ResponseEntity.ok(buildJwtAuthResponse(user, jwt));
+        } catch (BadCredentialsException e) {
+            boolean emailExists = !cleanEmail.isEmpty()
+                    && (userRepository.existsByEmail(cleanEmail)
+                    || userRepository.findByEmailIgnoreCase(cleanEmail).isPresent());
+            String msg = emailExists
+                    ? "Incorrect password. Please try again or use Forgot Password."
+                    : "No Ghost account found with this email. Please register first.";
+            return ResponseEntity.status(401).body(Map.of("error", msg));
+        } catch (DataAccessException e) {
+            log.error("Database busy during login: {}", e.getMessage());
+            return ResponseEntity.status(503).body(Map.of(
+                    "error", "Server is temporarily busy. Please try again in a few seconds."));
         } catch (Exception e) {
             log.error("Login failure: ", e);
-            String msg = e.getMessage() != null ? e.getMessage() : "Invalid credentials";
+            String msg = e.getMessage() != null && !e.getMessage().isBlank()
+                    ? e.getMessage()
+                    : "Unable to log in right now. Please try again.";
             return ResponseEntity.status(401).body(Map.of("error", msg));
         }
     }
@@ -218,8 +237,10 @@ public class AuthController {
 
     @PostMapping("/register")
     public ResponseEntity<?> registerUser(@Valid @RequestBody SignupRequest signUpRequest) {
+        String cleanEmail = signUpRequest.getEmail().trim().toLowerCase();
         try {
-            if (userRepository.existsByEmail(signUpRequest.getEmail())) {
+            if (userRepository.existsByEmail(cleanEmail)
+                    || userRepository.findByEmailIgnoreCase(cleanEmail).isPresent()) {
                 return ResponseEntity
                         .badRequest()
                         .body(new MessageResponse("Error: Email is already in use!"));
@@ -227,11 +248,11 @@ public class AuthController {
 
             // Create new user's account
             User user = new User();
-            user.setEmail(signUpRequest.getEmail().trim().toLowerCase());
+            user.setEmail(cleanEmail);
             user.setPasswordHash(encoder.encode(signUpRequest.getPassword()));
             String reqRealName = signUpRequest.getRealName();
             if (reqRealName == null || reqRealName.trim().isEmpty() || reqRealName.trim().equalsIgnoreCase("Student")) {
-                String prefix = signUpRequest.getEmail().split("@")[0];
+                String prefix = cleanEmail.split("@")[0];
                 reqRealName = prefix.substring(0, 1).toUpperCase() + prefix.substring(1);
             } else {
                 reqRealName = reqRealName.trim();
@@ -239,8 +260,11 @@ public class AuthController {
             user.setRealName(reqRealName);
             user.setTermsAccepted(true);
             user.setStatus(UserStatus.ONBOARDING_INCOMPLETE);
-            if (userRepository.count() == 0) {
-                user.setAdmin(true);
+            if (!hasExistingUsers) {
+                if (userRepository.count() == 0) {
+                    user.setAdmin(true);
+                }
+                hasExistingUsers = true;
             }
 
             user = userRepository.save(user);
@@ -256,10 +280,18 @@ public class AuthController {
             log.info("User registered: {}. External email dispatch commented out.", user.getEmail());
 
             return ResponseEntity.ok(new MessageResponse("User registered successfully! Proceed to college selection."));
+        } catch (DataIntegrityViolationException e) {
+            return ResponseEntity
+                    .badRequest()
+                    .body(new MessageResponse("Error: Email is already in use!"));
+        } catch (DataAccessException e) {
+            log.error("Database busy during registration: {}", e.getMessage());
+            return ResponseEntity.status(503).body(Map.of(
+                    "error", "Server is temporarily busy. Please try again in a few seconds."));
         } catch (Exception e) {
             log.error("Registration failure: ", e);
-            String rootCause = e.getCause() != null ? e.getCause().getMessage() : e.getMessage();
-            return ResponseEntity.status(500).body(Map.of("error", "Registration error: " + rootCause));
+            return ResponseEntity.status(500).body(Map.of(
+                    "error", "Unable to complete registration right now. Please try again."));
         }
     }
 

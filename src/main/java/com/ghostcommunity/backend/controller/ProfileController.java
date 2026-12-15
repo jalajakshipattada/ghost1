@@ -97,22 +97,69 @@ public class ProfileController {
     @PutMapping("/me")
     public ResponseEntity<?> updateProfile(@RequestBody java.util.Map<String, String> request) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        if (authentication == null || !(authentication.getPrincipal() instanceof UserDetailsImpl userDetails)) {
+            return ResponseEntity.status(401).body(java.util.Map.of("error", "Unauthorized"));
+        }
         User user = userRepository.findById(userDetails.getId()).orElseThrow();
 
-        if (request.containsKey("realName")) {
-            String newRealName = request.get("realName");
-            if (newRealName != null && !newRealName.trim().isEmpty() && !newRealName.trim().equalsIgnoreCase("Student")) {
-                user.setRealName(newRealName.trim());
+        if (request != null && request.containsKey("realName")) {
+            String rawReal = request.get("realName");
+            String cleanReal = rawReal != null ? rawReal.trim() : "";
+            if (cleanReal.length() < 2 || cleanReal.length() > 60 || cleanReal.equalsIgnoreCase("Student")) {
+                return ResponseEntity.badRequest().body(java.util.Map.of(
+                        "error", "Please enter a valid Real Name (2-60 characters)."
+                ));
+            }
+            // Real names are NOT required to be unique (e.g., multiple students can share a name)
+            user.setRealName(cleanReal);
+            if (jdbcTemplate != null) {
+                try {
+                    jdbcTemplate.update(
+                            "UPDATE posts SET content = CONCAT('[DIRECT|', ?, ']', SUBSTRING(content FROM POSITION(']' IN content) + 1)) " +
+                            "WHERE author_id = ? AND content LIKE '[DIRECT|%]%'",
+                            cleanReal, user.getId());
+                    jdbcTemplate.update(
+                            "UPDATE post_comments SET content = CONCAT('[DIRECT|', ?, ']', SUBSTRING(content FROM POSITION(']' IN content) + 1)) " +
+                            "WHERE author_id = ? AND content LIKE '[DIRECT|%]%'",
+                            cleanReal, user.getId());
+                } catch (Exception ignored) {}
             }
         }
-        if (request.containsKey("imageUrl")) {
+
+        if (request != null && request.containsKey("ghostName")) {
+            String rawGhost = request.get("ghostName");
+            String cleanGhost = rawGhost != null ? rawGhost.trim().replaceFirst("^@+", "") : "";
+            if (cleanGhost.length() < 2 || cleanGhost.length() > 30) {
+                return ResponseEntity.badRequest().body(java.util.Map.of(
+                        "error", "Ghost Name must be 2-30 characters."
+                ));
+            }
+            if (user.getCollege() != null && user.getCollege().getId() != null) {
+                Long collegeId = user.getCollege().getId();
+                var conflict = userRepository.findByGhostNameIgnoreCaseAndCollegeId(cleanGhost, collegeId);
+                if (conflict.isEmpty()) {
+                    conflict = userRepository.findByGhostNameAndCollegeId(cleanGhost, collegeId);
+                }
+                if (conflict.isPresent() && !conflict.get().getId().equals(user.getId())) {
+                    return ResponseEntity.badRequest().body(java.util.Map.of(
+                            "error", "This Ghost Name is already taken in your college. Please choose another one."
+                    ));
+                }
+            }
+            user.setGhostName(cleanGhost);
+        }
+
+        if (request != null && request.containsKey("imageUrl")) {
             String imageUrl = request.get("imageUrl");
             user.setProfileImageUrl(imageUrl);
         }
         userRepository.save(user);
 
-        return ResponseEntity.ok(java.util.Map.of("message", "Profile updated successfully", "realName", user.getRealName() != null ? user.getRealName() : ""));
+        return ResponseEntity.ok(java.util.Map.of(
+                "message", "Profile updated successfully",
+                "realName", user.getRealName() != null ? user.getRealName() : "",
+                "ghostName", user.getGhostName() != null ? user.getGhostName() : ""
+        ));
     }
 
     // 1b. Delete user's own account permanently

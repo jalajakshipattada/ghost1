@@ -11,6 +11,7 @@ import com.ghostcommunity.backend.repository.SectionReadRepository;
 import com.ghostcommunity.backend.repository.SectionRepository;
 import com.ghostcommunity.backend.repository.UserRepository;
 import com.ghostcommunity.backend.security.UserDetailsImpl;
+import com.ghostcommunity.backend.service.ChatReplyHelper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
@@ -46,6 +47,18 @@ public class ChatController {
             throw new RuntimeException("Security Violation: You cannot chat in another college's room.");
         }
 
+        ChatReplyHelper.ResolvedReply resolvedReply = ChatReplyHelper.resolveSectionReply(
+                chatMessage.getReplyToMessageId() != null
+                        ? messageRepository.findById(chatMessage.getReplyToMessageId())
+                        : java.util.Optional.empty(),
+                author.getCollege() != null ? author.getCollege().getId() : null,
+                sectionId,
+                chatMessage.getReplyToMessageId(),
+                chatMessage.getReplyToSender(),
+                chatMessage.getReplyToPreview(),
+                chatMessage.getReplyToType()
+        );
+
         // 1. Save to Database securely
         Message message = Message.builder()
                 .author(author)
@@ -53,6 +66,10 @@ public class ChatController {
                 .destinationSection(destinationSection)
                 .content(chatMessage.getContent())
                 .messageType(chatMessage.getMessageType())
+                .replyToMessageId(resolvedReply.messageId())
+                .replyToSender(resolvedReply.sender())
+                .replyToPreview(resolvedReply.preview())
+                .replyToType(resolvedReply.type())
                 .build();
         
         message = messageRepository.save(message);
@@ -93,6 +110,10 @@ public class ChatController {
                 .gender(author.getGender()) 
                 .createdAt(message.getCreatedAt())
                 .isSeen(false)
+                .replyToMessageId(message.getReplyToMessageId())
+                .replyToSender(message.getReplyToSender())
+                .replyToPreview(message.getReplyToPreview())
+                .replyToType(message.getReplyToType())
                 .build();
 
         // 3. Broadcast out to all students currently looking at this section's chat room
@@ -116,6 +137,18 @@ public class ChatController {
         UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
         User author = userRepository.findByIdWithSectionAndCollege(userDetails.getId()).orElseThrow();
 
+        ChatReplyHelper.ResolvedReply resolvedReply = ChatReplyHelper.resolveSectionReply(
+                chatMessage.getReplyToMessageId() != null
+                        ? messageRepository.findById(chatMessage.getReplyToMessageId())
+                        : java.util.Optional.empty(),
+                author.getCollege() != null ? author.getCollege().getId() : null,
+                null,
+                chatMessage.getReplyToMessageId(),
+                chatMessage.getReplyToSender(),
+                chatMessage.getReplyToPreview(),
+                chatMessage.getReplyToType()
+        );
+
         // Null destinationSection indicates an "All College" broadcast
         Message message = Message.builder()
                 .author(author)
@@ -123,6 +156,10 @@ public class ChatController {
                 .destinationSection(null) 
                 .content(chatMessage.getContent())
                 .messageType(chatMessage.getMessageType())
+                .replyToMessageId(resolvedReply.messageId())
+                .replyToSender(resolvedReply.sender())
+                .replyToPreview(resolvedReply.preview())
+                .replyToType(resolvedReply.type())
                 .build();
         
         message = messageRepository.save(message);
@@ -151,6 +188,10 @@ public class ChatController {
                 .primarySection(author.getPrimarySection().getName())
                 .gender(author.getGender())
                 .createdAt(message.getCreatedAt())
+                .replyToMessageId(message.getReplyToMessageId())
+                .replyToSender(message.getReplyToSender())
+                .replyToPreview(message.getReplyToPreview())
+                .replyToType(message.getReplyToType())
                 .build();
 
         // Broadcast to everyone in the author's college

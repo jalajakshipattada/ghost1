@@ -780,6 +780,7 @@ public class NotificationService {
         if ("VIDEO".equals(type)) return "your video";
         if ("IMAGE".equals(type)) return "your photo";
         if ("AUDIO".equals(type) || "VOICE".equals(type)) return "your voice note";
+        if ("STICKER".equals(type)) return "your sticker";
         if ("POST_SHARE".equals(type) || (content != null && content.contains("[POST_SHARE]"))) {
             return "your shared post";
         }
@@ -830,6 +831,7 @@ public class NotificationService {
         if ("IMAGE".equals(type)) return "\uD83D\uDCF7 Sent an image";
         if ("VIDEO".equals(type)) return "\uD83C\uDFA5 Sent a video";
         if ("AUDIO".equals(type) || "VOICE".equals(type)) return "\uD83C\uDFA4 Sent a voice message";
+        if ("STICKER".equals(type)) return "\uD83E\uDE75 Sent a sticker";
         if ("POST_SHARE".equals(type) || (content != null && content.contains("[POST_SHARE]"))) {
             return "\uD83D\uDD01 Shared a post";
         }
@@ -843,6 +845,7 @@ public class NotificationService {
         if ("IMAGE".equals(type)) return "Tap to view your photo";
         if ("VIDEO".equals(type)) return "Tap to view your video";
         if ("AUDIO".equals(type) || "VOICE".equals(type)) return "Tap to listen to your voice note";
+        if ("STICKER".equals(type)) return "Tap to view your sticker";
         if ("POST_SHARE".equals(type) || (content != null && content.contains("[POST_SHARE]"))) {
             return "Tap to view your shared post";
         }

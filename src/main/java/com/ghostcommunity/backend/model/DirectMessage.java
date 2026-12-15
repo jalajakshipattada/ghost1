@@ -44,6 +44,18 @@ public class DirectMessage {
     @Column(name = "reactions_json", length = 1000)
     private String reactionsJson;
 
+    @Column(name = "reply_to_message_id")
+    private Long replyToMessageId;
+
+    @Column(name = "reply_to_sender", length = 120)
+    private String replyToSender;
+
+    @Column(name = "reply_to_preview", length = 300)
+    private String replyToPreview;
+
+    @Column(name = "reply_to_type", length = 32)
+    private String replyToType;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

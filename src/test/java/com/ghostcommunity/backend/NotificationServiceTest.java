@@ -3,6 +3,7 @@ package com.ghostcommunity.backend;
 import com.ghostcommunity.backend.controller.NotificationController;
 import com.ghostcommunity.backend.model.AppNotification;
 import com.ghostcommunity.backend.model.College;
+import com.ghostcommunity.backend.model.Message;
 import com.ghostcommunity.backend.model.Section;
 import com.ghostcommunity.backend.model.User;
 import com.ghostcommunity.backend.model.UserStatus;
@@ -355,5 +356,37 @@ class NotificationServiceTest {
         // Reveal request still notifies Alice
         notificationService.notifyDirectMessage(102L, 101L, "ShadowOwl", "GHOST", "Identity Reveal Request", "REVEAL_REQUEST");
         verify(notificationRepository, times(2)).saveAll(any());
+    }
+
+    @Test
+    void stickerMessages_andSectionReplies_preserveStickerPreviewAndGhostPrivacy() {
+        assertEquals("\uD83E\uDE75 Sent a sticker",
+                NotificationService.formatChatPreview("builtin:ghost_wave", "STICKER"));
+        assertEquals("your sticker",
+                NotificationService.describeMessageTarget("https://cdn.example.com/sticker.png", "STICKER"));
+        assertEquals("Tap to view your sticker",
+                NotificationService.formatReactionPreview("builtin:ghost_wave", "STICKER"));
+
+        Message sectionSticker = Message.builder()
+                .id(77L)
+                .author(bob)
+                .college(college)
+                .destinationSection(ece)
+                .content("builtin:ghost_laugh")
+                .messageType("STICKER")
+                .build();
+        var resolved = com.ghostcommunity.backend.service.ChatReplyHelper.resolveSectionReply(
+                Optional.of(sectionSticker),
+                1L,
+                20L,
+                77L,
+                "Bob Real", // spoofed real name from client must be overridden by server
+                "anything",
+                "TEXT"
+        );
+        assertEquals(77L, resolved.messageId());
+        assertEquals("ShadowOwl", resolved.sender());
+        assertEquals("\uD83E\uDE75 Sticker", resolved.preview());
+        assertEquals("STICKER", resolved.type());
     }
 }

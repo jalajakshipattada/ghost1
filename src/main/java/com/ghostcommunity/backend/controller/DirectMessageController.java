@@ -140,6 +140,12 @@ public class DirectMessageController {
         dmRepository.markMessagesAsRead(myId, userId, mode);
 
         List<DirectMessage> history = dmRepository.findChatHistoryByMode(myId, userId, mode);
+        Map<Long, DirectMessage> historyById = new HashMap<>();
+        for (DirectMessage dmItem : history) {
+            if (dmItem.getId() != null) {
+                historyById.put(dmItem.getId(), dmItem);
+            }
+        }
 
         List<ChatResponsePayload> payloads = history.stream().map(m -> {
             boolean isGhost = "GHOST".equalsIgnoreCase(m.getChatMode()) || "GHOST".equalsIgnoreCase(mode);
@@ -148,7 +154,7 @@ public class DirectMessageController {
                     ? sender.getRealName()
                     : sender.getGhostName();
             String displayName = isGhost ? sender.getGhostName() : realName;
-            return ChatResponsePayload.builder()
+            ChatResponsePayload.ChatResponsePayloadBuilder builder = ChatResponsePayload.builder()
                     .messageId(m.getId())
                     .senderId(sender.getId())
                     .content(m.getContent())
@@ -158,8 +164,9 @@ public class DirectMessageController {
                     .gender(sender.getGender())
                     .reactions(aggregateEmojiCounts(parseUserReactions(m.getReactionsJson())))
                     .createdAt(m.getCreatedAt())
-                    .chatMode(isGhost ? "GHOST" : "DIRECT")
-                    .build();
+                    .chatMode(isGhost ? "GHOST" : "DIRECT");
+            com.ghostcommunity.backend.service.ChatReplyHelper.applyDirectReplyToBuilder(builder, m, isGhost, historyById);
+            return builder.build();
         }).toList();
 
         return ResponseEntity.ok(payloads);
@@ -178,6 +185,18 @@ public class DirectMessageController {
         User receiver = userRepository.findById(userId).orElseThrow();
 
         String cleanMode = (mode != null && mode.equalsIgnoreCase("GHOST")) ? "GHOST" : "DIRECT";
+        boolean isGhost = "GHOST".equalsIgnoreCase(cleanMode);
+        Long requestedReplyId = com.ghostcommunity.backend.service.ChatReplyHelper.parseReplyId(request.get("replyToMessageId"));
+        var resolvedReply = com.ghostcommunity.backend.service.ChatReplyHelper.resolveDirectReply(
+                requestedReplyId != null ? dmRepository.findById(requestedReplyId) : Optional.empty(),
+                sender.getId(),
+                receiver.getId(),
+                isGhost,
+                requestedReplyId,
+                request.get("replyToSender"),
+                request.get("replyToPreview"),
+                request.get("replyToType")
+        );
 
         DirectMessage dm = DirectMessage.builder()
                 .sender(sender)
@@ -185,11 +204,13 @@ public class DirectMessageController {
                 .content(request.get("content"))
                 .messageType(request.getOrDefault("messageType", "TEXT"))
                 .chatMode(cleanMode)
+                .replyToMessageId(resolvedReply.messageId())
+                .replyToSender(resolvedReply.sender())
+                .replyToPreview(resolvedReply.preview())
+                .replyToType(resolvedReply.type())
                 .build();
 
         dmRepository.save(dm);
-
-        boolean isGhost = "GHOST".equalsIgnoreCase(cleanMode);
 
         String senderDisplayName = isGhost
                 ? sender.getGhostName()
@@ -207,6 +228,10 @@ public class DirectMessageController {
                 .gender(sender.getGender())
                 .createdAt(dm.getCreatedAt())
                 .chatMode(cleanMode)
+                .replyToMessageId(dm.getReplyToMessageId())
+                .replyToSender(dm.getReplyToSender())
+                .replyToPreview(dm.getReplyToPreview())
+                .replyToType(dm.getReplyToType())
                 .build();
 
         // Broadcast to both users' personal topics

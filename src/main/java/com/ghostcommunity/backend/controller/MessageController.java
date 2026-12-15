@@ -60,6 +60,16 @@ public class MessageController {
             return ResponseEntity.badRequest().body(new MessageResponse("Content cannot be empty"));
         }
         String messageType = request.getOrDefault("messageType", "TEXT");
+        Long requestedReplyId = com.ghostcommunity.backend.service.ChatReplyHelper.parseReplyId(request.get("replyToMessageId"));
+        var resolvedReply = com.ghostcommunity.backend.service.ChatReplyHelper.resolveSectionReply(
+                requestedReplyId != null ? messageRepository.findById(requestedReplyId) : java.util.Optional.empty(),
+                author.getCollege() != null ? author.getCollege().getId() : null,
+                sectionId,
+                requestedReplyId,
+                request.get("replyToSender"),
+                request.get("replyToPreview"),
+                request.get("replyToType")
+        );
 
         Message message = Message.builder()
                 .author(author)
@@ -67,6 +77,10 @@ public class MessageController {
                 .destinationSection(destinationSection)
                 .content(content)
                 .messageType(messageType)
+                .replyToMessageId(resolvedReply.messageId())
+                .replyToSender(resolvedReply.sender())
+                .replyToPreview(resolvedReply.preview())
+                .replyToType(resolvedReply.type())
                 .build();
 
         message = messageRepository.save(message);
@@ -122,6 +136,10 @@ public class MessageController {
                 .gender(author.getGender())
                 .createdAt(message.getCreatedAt())
                 .isSeen(false)
+                .replyToMessageId(message.getReplyToMessageId())
+                .replyToSender(message.getReplyToSender())
+                .replyToPreview(message.getReplyToPreview())
+                .replyToType(message.getReplyToType())
                 .build();
 
         messagingTemplate.convertAndSend("/topic/section/" + sectionId, response);
@@ -163,6 +181,12 @@ public class MessageController {
         }
 
         Long maxOthers = sectionReadRepository.findMaxLastReadMessageIdByOthers(sectionId, currentUser.getId());
+        Map<Long, Message> messagesById = new HashMap<>();
+        for (Message msg : messages) {
+            if (msg.getId() != null) {
+                messagesById.put(msg.getId(), msg);
+            }
+        }
 
         List<ChatResponsePayload> history = messages.stream()
                 .filter(m -> m.getAuthor() != null)
@@ -211,7 +235,7 @@ public class MessageController {
                         }
                     }
                     boolean isMeMsg = m.getAuthor().getId().equals(currentUser.getId());
-                    return ChatResponsePayload.builder()
+                    ChatResponsePayload.ChatResponsePayloadBuilder builder = ChatResponsePayload.builder()
                             .messageId(m.getId())
                             .senderId(m.getAuthor().getId())
                             .content(m.getContent())
@@ -223,8 +247,9 @@ public class MessageController {
                             .createdAt(m.getCreatedAt())
                             .reactions(reactionMap.getOrDefault(m.getId(), Collections.emptyMap()))
                             .isSeen(isMeMsg && maxOthers != null && maxOthers >= m.getId())
-                            .isMe(isMeMsg)
-                            .build();
+                            .isMe(isMeMsg);
+                    com.ghostcommunity.backend.service.ChatReplyHelper.applySectionReplyToBuilder(builder, m, messagesById);
+                    return builder.build();
                 })
                 .toList();
 

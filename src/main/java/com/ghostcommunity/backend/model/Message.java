@@ -31,9 +31,21 @@ public class Message {
     @Column(nullable = false, columnDefinition = "TEXT")
     private String content;
 
-    // Message type (e.g., TEXT, IMAGE, AUDIO, VIDEO, POLL)
+    // Message type (e.g., TEXT, IMAGE, AUDIO, VIDEO, POLL, STICKER)
     @Column(nullable = false)
     private String messageType;
+
+    @Column(name = "reply_to_message_id")
+    private Long replyToMessageId;
+
+    @Column(name = "reply_to_sender", length = 120)
+    private String replyToSender;
+
+    @Column(name = "reply_to_preview", length = 300)
+    private String replyToPreview;
+
+    @Column(name = "reply_to_type", length = 32)
+    private String replyToType;
 
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;

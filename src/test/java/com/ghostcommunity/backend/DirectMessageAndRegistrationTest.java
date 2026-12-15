@@ -386,4 +386,59 @@ class DirectMessageAndRegistrationTest {
         assertEquals(HttpStatus.OK, r2.getStatusCode());
         verify(userRepository, times(1)).count();
     }
+
+    @Test
+    void testSendDirectAndGhostReplies_EnforcePerModeSenderPrivacyAndStickerType() {
+        DirectMessage targetMsg = DirectMessage.builder()
+                .id(501L)
+                .sender(partnerUser)
+                .receiver(currentUser)
+                .content("Are you coming to lab?")
+                .messageType("TEXT")
+                .chatMode("GHOST")
+                .build();
+        when(dmRepository.findById(501L)).thenReturn(Optional.of(targetMsg));
+        when(dmRepository.save(any(DirectMessage.class))).thenAnswer(inv -> {
+            DirectMessage saved = inv.getArgument(0);
+            saved.setId(502L);
+            return saved;
+        });
+
+        // Ghost reply: even if client sent a leaked real name in replyToSender, server resolves strictly to Ghost Name
+        ResponseEntity<?> ghostResp = dmController.sendMessage(
+                2L,
+                "GHOST",
+                Map.of(
+                        "content", "builtin:ghost_wave",
+                        "messageType", "STICKER",
+                        "replyToMessageId", "501",
+                        "replyToSender", "Bob RealName"
+                )
+        );
+        assertEquals(HttpStatus.OK, ghostResp.getStatusCode());
+        ChatResponsePayload ghostBody = (ChatResponsePayload) ghostResp.getBody();
+        assertNotNull(ghostBody);
+        assertEquals("STICKER", ghostBody.getMessageType());
+        assertEquals("builtin:ghost_wave", ghostBody.getContent());
+        assertEquals(501L, ghostBody.getReplyToMessageId());
+        assertEquals("Jannu", ghostBody.getReplyToSender());
+        assertEquals("Are you coming to lab?", ghostBody.getReplyToPreview());
+        assertEquals("TEXT", ghostBody.getReplyToType());
+
+        // Direct reply: resolves to partner's Real Name
+        ResponseEntity<?> directResp = dmController.sendMessage(
+                2L,
+                "DIRECT",
+                Map.of(
+                        "content", "On my way!",
+                        "messageType", "TEXT",
+                        "replyToMessageId", "501"
+                )
+        );
+        assertEquals(HttpStatus.OK, directResp.getStatusCode());
+        ChatResponsePayload directBody = (ChatResponsePayload) directResp.getBody();
+        assertNotNull(directBody);
+        assertEquals(501L, directBody.getReplyToMessageId());
+        assertEquals("Dhanush R", directBody.getReplyToSender());
+    }
 }

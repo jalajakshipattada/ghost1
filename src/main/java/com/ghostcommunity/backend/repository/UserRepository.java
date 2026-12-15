@@ -18,6 +18,9 @@ public interface UserRepository extends JpaRepository<User, Long> {
     boolean existsByEmail(String email);
     boolean existsByGhostNameAndCollegeId(String ghostName, Long collegeId);
     Optional<User> findByGhostNameAndCollegeId(String ghostName, Long collegeId);
+
+    @Query("SELECT u FROM User u WHERE u.college.id = :collegeId AND LOWER(u.ghostName) = LOWER(:ghostName)")
+    Optional<User> findByGhostNameIgnoreCaseAndCollegeId(@Param("ghostName") String ghostName, @Param("collegeId") Long collegeId);
     Optional<User> findFirstByGhostName(String ghostName);
     
     List<User> findByPrimarySectionIdAndStatus(Long sectionId, UserStatus status);

@@ -324,4 +324,36 @@ class NotificationServiceTest {
         assertEquals("Bob Real (ATME College • ECE) liked your comment", likeNotif.getTitle());
         assertEquals("Nice photo", likeNotif.getBody());
     }
+
+    @Test
+    void notificationPreferences_getPutAndFilterRespectUserSettings() {
+        UserDetailsImpl details = new UserDetailsImpl(101L, "alice@test.edu", "pwd", UserStatus.ACTIVE, 1L, List.of());
+        when(authentication.getPrincipal()).thenReturn(details);
+        when(userRepository.findById(101L)).thenReturn(Optional.of(alice));
+
+        // Update preferences: disable Section & DM, keep Mentions/Reveals ON, disable Sound
+        ResponseEntity<?> putResp = notificationController.updatePreferences(Map.of(
+                "sectionNotifications", false,
+                "dmNotifications", false,
+                "mentionNotifications", true,
+                "soundEnabled", false
+        ));
+        assertEquals(HttpStatus.OK, putResp.getStatusCode());
+        assertFalse(alice.isNotifySectionMessages());
+        assertFalse(alice.isNotifyDirectMessages());
+        assertTrue(alice.isNotifyMentionsAndReveals());
+        assertFalse(alice.isNotifySoundEnabled());
+
+        // Normal section chat and DM should be filtered out, while @PhantomFox mention & REVEAL_REQUEST stay allowed
+        when(userRepository.findActiveCollegeRecipients(1L, 102L)).thenReturn(List.of(alice));
+        notificationService.notifySectionChatMessage(1L, 10L, "CSE", 102L, "ShadowOwl", "Regular message", "TEXT");
+        notificationService.notifyDirectMessage(102L, 101L, "Bob Real", "DIRECT", "Hi Alice", "TEXT");
+        verify(notificationRepository, never()).saveAll(any());
+
+        // Section message mentioning @PhantomFox still notifies Alice
+        notificationService.notifySectionChatMessage(1L, 10L, "CSE", 102L, "ShadowOwl", "Hey @PhantomFox check this", "TEXT");
+        // Reveal request still notifies Alice
+        notificationService.notifyDirectMessage(102L, 101L, "ShadowOwl", "GHOST", "Identity Reveal Request", "REVEAL_REQUEST");
+        verify(notificationRepository, times(2)).saveAll(any());
+    }
 }

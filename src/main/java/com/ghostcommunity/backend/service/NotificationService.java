@@ -35,6 +35,7 @@ import java.util.*;
 public class NotificationService {
 
     public static final String ANDROID_CHANNEL_ID = "ghost_default_channel";
+    public static final String ANDROID_SILENT_CHANNEL_ID = "ghost_silent_channel";
     private static final int FCM_BATCH_LIMIT = 500;
 
     private final AppNotificationRepository notificationRepository;
@@ -555,10 +556,10 @@ public class NotificationService {
             return;
         }
 
-        // Deduplicate recipients cleanly while preserving order
+        // Deduplicate recipients cleanly while filtering by each user's notification preferences
         Map<Long, User> uniqueRecipients = new LinkedHashMap<>();
         for (User u : rawRecipients) {
-            if (u != null && u.getId() != null) {
+            if (u != null && u.getId() != null && allowsNotification(u, type, body)) {
                 uniqueRecipients.putIfAbsent(u.getId(), u);
             }
         }
@@ -618,25 +619,71 @@ public class NotificationService {
         sendFcmMulticast(uniqueRecipients.values(), safeTitle, safeBody, fcmData, eventKey);
     }
 
+    boolean allowsNotification(User user, String type, String body) {
+        if (user == null) {
+            return false;
+        }
+        String norm = type != null ? type.trim().toUpperCase() : "";
+        switch (norm) {
+            case "SECTION_CHAT":
+            case "COLLEGE_CHAT":
+                if (user.isNotifySectionMessages()) {
+                    return true;
+                }
+                if (user.isNotifyMentionsAndReveals() && user.getGhostName() != null && !user.getGhostName().isBlank() && body != null) {
+                    return body.toLowerCase().contains("@" + user.getGhostName().trim().toLowerCase());
+                }
+                return false;
+            case "DM":
+            case "GHOST_CHAT":
+                return user.isNotifyDirectMessages();
+            case "REVEAL_REQUEST":
+                return user.isNotifyMentionsAndReveals();
+            default:
+                return true;
+        }
+    }
+
     private void sendFcmMulticast(Collection<User> recipients, String title, String body, Map<String, String> data, String tagKey) {
         if (firebaseApp == null) {
             return;
         }
         Map<String, User> tokenToUser = new LinkedHashMap<>();
+        List<String> soundTokens = new ArrayList<>();
+        List<String> silentTokens = new ArrayList<>();
         for (User u : recipients) {
             if (u.getFcmToken() != null && !u.getFcmToken().isBlank()) {
-                tokenToUser.putIfAbsent(u.getFcmToken().trim(), u);
+                String tk = u.getFcmToken().trim();
+                if (tokenToUser.putIfAbsent(tk, u) == null) {
+                    if (u.isNotifySoundEnabled()) {
+                        soundTokens.add(tk);
+                    } else {
+                        silentTokens.add(tk);
+                    }
+                }
             }
         }
         if (tokenToUser.isEmpty()) {
             return;
         }
 
-        List<String> allTokens = new ArrayList<>(tokenToUser.keySet());
         FirebaseMessaging messaging = FirebaseMessaging.getInstance(firebaseApp);
+        sendFcmTokenBatches(messaging, soundTokens, tokenToUser, ANDROID_CHANNEL_ID, true, title, body, data, tagKey);
+        sendFcmTokenBatches(messaging, silentTokens, tokenToUser, ANDROID_SILENT_CHANNEL_ID, false, title, body, data, tagKey);
+    }
 
-        for (int i = 0; i < allTokens.size(); i += FCM_BATCH_LIMIT) {
-            List<String> batchTokens = allTokens.subList(i, Math.min(i + FCM_BATCH_LIMIT, allTokens.size()));
+    private void sendFcmTokenBatches(
+            FirebaseMessaging messaging,
+            List<String> tokens,
+            Map<String, User> tokenToUser,
+            String channelId,
+            boolean defaultSound,
+            String title,
+            String body,
+            Map<String, String> data,
+            String tagKey) {
+        for (int i = 0; i < tokens.size(); i += FCM_BATCH_LIMIT) {
+            List<String> batchTokens = tokens.subList(i, Math.min(i + FCM_BATCH_LIMIT, tokens.size()));
             MulticastMessage message = MulticastMessage.builder()
                     .addAllTokens(batchTokens)
                     .setNotification(Notification.builder()
@@ -646,9 +693,9 @@ public class NotificationService {
                     .setAndroidConfig(AndroidConfig.builder()
                             .setPriority(AndroidConfig.Priority.HIGH)
                             .setNotification(AndroidNotification.builder()
-                                    .setChannelId(ANDROID_CHANNEL_ID)
+                                    .setChannelId(channelId)
                                     .setTag(tagKey)
-                                    .setDefaultSound(true)
+                                    .setDefaultSound(defaultSound)
                                     .build())
                             .build())
                     .putAllData(data != null ? data : Collections.emptyMap())

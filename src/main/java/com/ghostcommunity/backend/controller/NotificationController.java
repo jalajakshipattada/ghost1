@@ -102,4 +102,41 @@ public class NotificationController {
         long unreadCount = notificationRepository.countByRecipientIdAndIsReadFalse(user.getId());
         return ResponseEntity.ok(Map.of("status", "ok", "unreadCount", unreadCount));
     }
+
+    @GetMapping("/preferences")
+    public ResponseEntity<?> getPreferences() {
+        User user = getCurrentUser();
+        return ResponseEntity.ok(Map.of(
+                "sectionNotifications", user.isNotifySectionMessages(),
+                "dmNotifications", user.isNotifyDirectMessages(),
+                "mentionNotifications", user.isNotifyMentionsAndReveals(),
+                "soundEnabled", user.isNotifySoundEnabled()
+        ));
+    }
+
+    @PutMapping("/preferences")
+    public ResponseEntity<?> updatePreferences(@RequestBody Map<String, Object> body) {
+        User user = getCurrentUser();
+        if (body != null) {
+            if (body.get("sectionNotifications") instanceof Boolean b) {
+                user.setNotifySectionMessages(b);
+            }
+            if (body.get("dmNotifications") instanceof Boolean b) {
+                user.setNotifyDirectMessages(b);
+            }
+            if (body.get("mentionNotifications") instanceof Boolean b) {
+                user.setNotifyMentionsAndReveals(b);
+            }
+            if (body.get("soundEnabled") instanceof Boolean b) {
+                user.setNotifySoundEnabled(b);
+            }
+            userRepository.save(user);
+        }
+        return ResponseEntity.ok(Map.of(
+                "sectionNotifications", user.isNotifySectionMessages(),
+                "dmNotifications", user.isNotifyDirectMessages(),
+                "mentionNotifications", user.isNotifyMentionsAndReveals(),
+                "soundEnabled", user.isNotifySoundEnabled()
+        ));
+    }
 }

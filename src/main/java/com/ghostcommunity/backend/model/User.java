@@ -101,6 +101,54 @@ public class User {
     @Column(name = "fcm_token", length = 512)
     private String fcmToken;
 
+    @Column(name = "notify_section_messages")
+    @Builder.Default
+    private Boolean notifySectionMessages = true;
+
+    @Column(name = "notify_direct_messages")
+    @Builder.Default
+    private Boolean notifyDirectMessages = true;
+
+    @Column(name = "notify_mentions_and_reveals")
+    @Builder.Default
+    private Boolean notifyMentionsAndReveals = true;
+
+    @Column(name = "notify_sound_enabled")
+    @Builder.Default
+    private Boolean notifySoundEnabled = true;
+
+    public boolean isNotifySectionMessages() {
+        return !Boolean.FALSE.equals(notifySectionMessages);
+    }
+
+    public void setNotifySectionMessages(boolean enabled) {
+        this.notifySectionMessages = enabled;
+    }
+
+    public boolean isNotifyDirectMessages() {
+        return !Boolean.FALSE.equals(notifyDirectMessages);
+    }
+
+    public void setNotifyDirectMessages(boolean enabled) {
+        this.notifyDirectMessages = enabled;
+    }
+
+    public boolean isNotifyMentionsAndReveals() {
+        return !Boolean.FALSE.equals(notifyMentionsAndReveals);
+    }
+
+    public void setNotifyMentionsAndReveals(boolean enabled) {
+        this.notifyMentionsAndReveals = enabled;
+    }
+
+    public boolean isNotifySoundEnabled() {
+        return !Boolean.FALSE.equals(notifySoundEnabled);
+    }
+
+    public void setNotifySoundEnabled(boolean enabled) {
+        this.notifySoundEnabled = enabled;
+    }
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

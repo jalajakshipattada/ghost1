@@ -441,4 +441,79 @@ class DirectMessageAndRegistrationTest {
         assertEquals(501L, directBody.getReplyToMessageId());
         assertEquals("Dhanush R", directBody.getReplyToSender());
     }
+
+    @Test
+    void testDmSeenTicks_PresenceDotAndTypingIndicator() {
+        // Wire live PresenceService
+        com.ghostcommunity.backend.service.PresenceService ps = new com.ghostcommunity.backend.service.PresenceService();
+        ps.updateActivity(2L, 10L);
+        org.springframework.test.util.ReflectionTestUtils.setField(dmController, "presenceService", ps);
+
+        // 1. Presence check returns partner online
+        ResponseEntity<?> presenceResp = dmController.getPartnerPresence(2L);
+        assertEquals(HttpStatus.OK, presenceResp.getStatusCode());
+        assertEquals(true, ((Map<?, ?>) presenceResp.getBody()).get("isOnline"));
+
+        // 2. Inbox includes partnerOnline = true (in both DIRECT and GHOST, still hiding real name in GHOST)
+        DirectMessage inboxMsg = DirectMessage.builder()
+                .id(700L)
+                .sender(partnerUser)
+                .receiver(currentUser)
+                .content("Hey!")
+                .messageType("TEXT")
+                .chatMode("GHOST")
+                .isRead(false)
+                .createdAt(LocalDateTime.now())
+                .build();
+        when(dmRepository.findAllUserMessagesByMode(1L, "GHOST")).thenReturn(List.of(inboxMsg));
+        ResponseEntity<?> inboxResp = dmController.getInbox("GHOST");
+        List<?> inboxList = (List<?>) inboxResp.getBody();
+        assertNotNull(inboxList);
+        assertTrue(inboxList.get(0).toString().contains("partnerOnline=true"));
+
+        // 3. History populates isSeen from isRead and broadcasts DM_READ when marked > 0
+        DirectMessage readMsg = DirectMessage.builder()
+                .id(701L)
+                .sender(currentUser)
+                .receiver(partnerUser)
+                .content("Did you see this?")
+                .messageType("TEXT")
+                .chatMode("GHOST")
+                .isRead(true)
+                .createdAt(LocalDateTime.now())
+                .build();
+        when(dmRepository.findChatHistoryByMode(1L, 2L, "GHOST")).thenReturn(List.of(readMsg));
+        when(dmRepository.markMessagesAsRead(1L, 2L, "GHOST")).thenReturn(1);
+
+        ResponseEntity<?> histResp = dmController.getHistory(2L, "GHOST");
+        List<?> histPayloads = (List<?>) histResp.getBody();
+        assertNotNull(histPayloads);
+        ChatResponsePayload item = (ChatResponsePayload) histPayloads.get(0);
+        assertEquals(true, item.getIsSeen());
+
+        ArgumentCaptor<Object> wsCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(messagingTemplate, atLeastOnce()).convertAndSend(eq("/topic/user/2"), wsCaptor.capture());
+        boolean hasDmRead = wsCaptor.getAllValues().stream()
+                .anyMatch(p -> p instanceof Map<?, ?> m && "DM_READ".equals(m.get("action")) && "GHOST".equals(m.get("chatMode")));
+        assertTrue(hasDmRead);
+
+        // 4. Typing indicator broadcasts TYPING with Ghost Name in GHOST mode and Real Name in DIRECT mode
+        dmController.handleDmTyping(2L, Map.of("isTyping", true, "chatMode", "GHOST"), authentication);
+        dmController.handleDmTyping(2L, Map.of("isTyping", true, "chatMode", "DIRECT"), authentication);
+
+        ArgumentCaptor<Object> typingCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(messagingTemplate, atLeast(3)).convertAndSend(eq("/topic/user/2"), typingCaptor.capture());
+        boolean ghostTypingOk = typingCaptor.getAllValues().stream()
+                .anyMatch(p -> p instanceof Map<?, ?> m
+                        && "TYPING".equals(m.get("action"))
+                        && "GHOST".equals(m.get("chatMode"))
+                        && "ShadowAlice".equals(m.get("displayName")));
+        boolean directTypingOk = typingCaptor.getAllValues().stream()
+                .anyMatch(p -> p instanceof Map<?, ?> m
+                        && "TYPING".equals(m.get("action"))
+                        && "DIRECT".equals(m.get("chatMode"))
+                        && "Alice Smith".equals(m.get("displayName")));
+        assertTrue(ghostTypingOk);
+        assertTrue(directTypingOk);
+    }
 }

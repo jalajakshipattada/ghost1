@@ -665,4 +665,47 @@ class PostShareFlowTest {
         assertEquals(true, row.get("canDelete"));
         assertFalse(row.containsKey("authorId"));
     }
+
+    @Test
+    void testGetMessageSeenBy_ReturnsGhostNamesOnlyAndNeverLeaksRealName() {
+        UserDetailsImpl aliceDetails = UserDetailsImpl.build(authorA);
+        when(authentication.getPrincipal()).thenReturn(aliceDetails);
+        when(userRepository.findByIdWithSectionAndCollege(authorA.getId())).thenReturn(Optional.of(authorA));
+        when(sectionRepository.findById(10L)).thenReturn(Optional.of(testSection));
+
+        Message msg = Message.builder()
+                .id(321L)
+                .author(authorA)
+                .college(testCollege)
+                .destinationSection(testSection)
+                .content("Hello community!")
+                .messageType("TEXT")
+                .build();
+        when(messageRepository.findById(321L)).thenReturn(Optional.of(msg));
+
+        sharerB.setRealName("Bob Real Secret");
+        sharerB.setGhostName("ShadowBob");
+        SectionRead bobRead = SectionRead.builder()
+                .user(sharerB)
+                .section(testSection)
+                .lastReadMessageId(325L)
+                .lastReadCount(10L)
+                .updatedAt(java.time.LocalDateTime.now())
+                .build();
+        when(sectionReadRepository.findViewersForMessage(10L, authorA.getId(), 321L))
+                .thenReturn(List.of(bobRead));
+
+        ResponseEntity<?> resp = messageController.getMessageSeenBy(10L, 321L);
+        assertEquals(HttpStatus.OK, resp.getStatusCode());
+        Map<?, ?> body = (Map<?, ?>) resp.getBody();
+        assertNotNull(body);
+        assertEquals(1, body.get("seenCount"));
+        List<?> viewers = (List<?>) body.get("viewers");
+        assertNotNull(viewers);
+        assertEquals(1, viewers.size());
+        Map<?, ?> viewer = (Map<?, ?>) viewers.get(0);
+        assertEquals("ShadowBob", viewer.get("ghostName"));
+        assertFalse(viewer.toString().contains("Bob Real Secret"));
+        assertFalse(viewer.containsKey("realName"));
+    }
 }

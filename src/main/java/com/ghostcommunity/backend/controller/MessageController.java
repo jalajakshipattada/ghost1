@@ -314,6 +314,58 @@ public class MessageController {
         return ResponseEntity.ok("READ");
     }
 
+    /**
+     * Returns Ghost-only viewer list for a message in a section (excluding message sender).
+     * Never exposes real names or personal profile photos in Community chats.
+     */
+    @GetMapping("/section/{sectionId}/seen/{messageId}")
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
+    public ResponseEntity<?> getMessageSeenBy(
+            @PathVariable Long sectionId,
+            @PathVariable Long messageId) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        User currentUser = userRepository.findByIdWithSectionAndCollege(userDetails.getId()).orElseThrow();
+        Section section = sectionRepository.findById(sectionId).orElseThrow();
+
+        if (!section.getCollege().getId().equals(currentUser.getCollege().getId())) {
+            return ResponseEntity.status(403).body(new MessageResponse("Forbidden"));
+        }
+
+        Message target = messageRepository.findById(messageId).orElse(null);
+        if (target == null || target.getDestinationSection() == null
+                || !target.getDestinationSection().getId().equals(sectionId)) {
+            return ResponseEntity.notFound().build();
+        }
+
+        Long senderId = target.getAuthor() != null ? target.getAuthor().getId() : currentUser.getId();
+        List<com.ghostcommunity.backend.model.SectionRead> reads =
+                sectionReadRepository.findViewersForMessage(sectionId, senderId, messageId);
+
+        List<Map<String, Object>> viewers = new java.util.ArrayList<>();
+        if (reads != null) {
+            for (com.ghostcommunity.backend.model.SectionRead sr : reads) {
+                User reader = sr.getUser();
+                if (reader == null) continue;
+                boolean readerAdmin = reader.isAdmin();
+                Map<String, Object> entry = new java.util.LinkedHashMap<>();
+                entry.put("ghostName", com.ghostcommunity.backend.service.ChatReplyHelper.resolveSectionSenderName(reader));
+                entry.put("primarySection", readerAdmin
+                        ? "System"
+                        : (reader.getPrimarySection() != null ? reader.getPrimarySection().getName() : ""));
+                entry.put("gender", readerAdmin ? null : reader.getGender());
+                entry.put("seenAt", sr.getUpdatedAt());
+                viewers.add(entry);
+            }
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "messageId", messageId,
+                "seenCount", viewers.size(),
+                "viewers", viewers
+        ));
+    }
+
     @DeleteMapping("/{messageId}")
     public ResponseEntity<?> deleteMessage(@PathVariable Long messageId) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();

@@ -6,8 +6,12 @@ import com.ghostcommunity.backend.payload.ChatResponsePayload;
 import com.ghostcommunity.backend.repository.DirectMessageRepository;
 import com.ghostcommunity.backend.repository.UserRepository;
 import com.ghostcommunity.backend.security.UserDetailsImpl;
+import com.ghostcommunity.backend.service.ChatReplyHelper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.messaging.handler.annotation.DestinationVariable;
+import org.springframework.messaging.handler.annotation.MessageMapping;
+import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -27,6 +31,9 @@ public class DirectMessageController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ghostcommunity.backend.service.NotificationService notificationService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ghostcommunity.backend.service.PresenceService presenceService;
+
     // DTO for inbox list items
     record InboxDto(
         Long partnerId,
@@ -40,7 +47,8 @@ public class DirectMessageController {
         @com.fasterxml.jackson.annotation.JsonFormat(shape = com.fasterxml.jackson.annotation.JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", timezone = "UTC")
         java.time.LocalDateTime lastMessageTime,
         String chatMode,
-        long unreadCount
+        long unreadCount,
+        boolean partnerOnline
     ) {}
 
     // GET /api/dm/unread-count
@@ -74,7 +82,62 @@ public class DirectMessageController {
         Long myId = userDetails.getId();
 
         int marked = dmRepository.markMessagesAsRead(myId, userId, mode);
+        if (marked > 0) {
+            broadcastDmReadReceipt(myId, userId, mode);
+        }
         return ResponseEntity.ok(Map.of("success", true, "markedCount", marked));
+    }
+
+    // GET /api/dm/{userId}/presence
+    @GetMapping("/{userId}/presence")
+    public ResponseEntity<?> getPartnerPresence(@PathVariable Long userId) {
+        boolean isOnline = presenceService != null && presenceService.isUserOnline(userId);
+        return ResponseEntity.ok(Map.of(
+                "userId", userId,
+                "isOnline", isOnline
+        ));
+    }
+
+    // WebSocket typing indicator for Direct & Ghost chats: /app/dm.typing.{partnerId}
+    @MessageMapping("/dm.typing.{partnerId}")
+    public void handleDmTyping(
+            @DestinationVariable Long partnerId,
+            @Payload(required = false) Map<String, Object> body,
+            Authentication authentication) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof UserDetailsImpl userDetails)) {
+            return;
+        }
+        User sender = userRepository.findById(userDetails.getId()).orElse(null);
+        if (sender == null || partnerId == null) return;
+
+        if (presenceService != null) {
+            presenceService.updateActivity(sender.getId(),
+                    sender.getPrimarySection() != null ? sender.getPrimarySection().getId() : null);
+        }
+
+        boolean isTyping = body != null && Boolean.TRUE.equals(body.get("isTyping"));
+        String rawMode = body != null && body.get("chatMode") != null ? body.get("chatMode").toString() : "DIRECT";
+        String cleanMode = "GHOST".equalsIgnoreCase(rawMode) ? "GHOST" : "DIRECT";
+        boolean isGhost = "GHOST".equals(cleanMode);
+
+        Map<String, Object> typingPayload = new HashMap<>();
+        typingPayload.put("action", "TYPING");
+        typingPayload.put("senderId", sender.getId());
+        typingPayload.put("isTyping", isTyping);
+        typingPayload.put("chatMode", cleanMode);
+        typingPayload.put("displayName", ChatReplyHelper.resolveDmDisplayName(sender, isGhost));
+        messagingTemplate.convertAndSend("/topic/user/" + partnerId, (Object) typingPayload);
+    }
+
+    private void broadcastDmReadReceipt(Long readerId, Long partnerId, String mode) {
+        String cleanMode = (mode != null && mode.equalsIgnoreCase("GHOST")) ? "GHOST" : "DIRECT";
+        Map<String, Object> receipt = new HashMap<>();
+        receipt.put("action", "DM_READ");
+        receipt.put("readerId", readerId);
+        receipt.put("partnerId", partnerId);
+        receipt.put("chatMode", cleanMode);
+        receipt.put("readAt", java.time.Instant.now().toString());
+        messagingTemplate.convertAndSend("/topic/user/" + partnerId, (Object) receipt);
     }
 
     // GET /api/dm/inbox?mode=DIRECT or ?mode=GHOST
@@ -119,7 +182,8 @@ public class DirectMessageController {
                     m.getMessageType(),
                     m.getCreatedAt(),
                     m.getChatMode(),
-                    unread
+                    unread,
+                    presenceService != null && presenceService.isUserOnline(partnerId)
             ));
         }
 
@@ -137,7 +201,10 @@ public class DirectMessageController {
         Long myId = userDetails.getId();
 
         // Mark messages as read automatically upon opening history
-        dmRepository.markMessagesAsRead(myId, userId, mode);
+        int marked = dmRepository.markMessagesAsRead(myId, userId, mode);
+        if (marked > 0) {
+            broadcastDmReadReceipt(myId, userId, mode);
+        }
 
         List<DirectMessage> history = dmRepository.findChatHistoryByMode(myId, userId, mode);
         Map<Long, DirectMessage> historyById = new HashMap<>();
@@ -164,6 +231,7 @@ public class DirectMessageController {
                     .gender(sender.getGender())
                     .reactions(aggregateEmojiCounts(parseUserReactions(m.getReactionsJson())))
                     .createdAt(m.getCreatedAt())
+                    .isSeen(Boolean.TRUE.equals(m.getIsRead()))
                     .chatMode(isGhost ? "GHOST" : "DIRECT");
             com.ghostcommunity.backend.service.ChatReplyHelper.applyDirectReplyToBuilder(builder, m, isGhost, historyById);
             return builder.build();
@@ -227,6 +295,7 @@ public class DirectMessageController {
                 .primarySection(sender.getPrimarySection() != null ? sender.getPrimarySection().getName() : "")
                 .gender(sender.getGender())
                 .createdAt(dm.getCreatedAt())
+                .isSeen(false)
                 .chatMode(cleanMode)
                 .replyToMessageId(dm.getReplyToMessageId())
                 .replyToSender(dm.getReplyToSender())

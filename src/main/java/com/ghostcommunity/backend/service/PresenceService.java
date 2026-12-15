@@ -33,6 +33,13 @@ public class PresenceService {
         }
     }
 
+    public boolean isUserOnline(Long userId) {
+        if (userId == null) return false;
+        Instant last = userLastSeen.get(userId);
+        if (last == null) return false;
+        return last.isAfter(Instant.now().minusSeconds(ONLINE_THRESHOLD_SECONDS));
+    }
+
     public long getOnlineCountForSection(Long sectionId) {
         if (sectionId == null) return 0;
         Instant cutoff = Instant.now().minusSeconds(ONLINE_THRESHOLD_SECONDS);

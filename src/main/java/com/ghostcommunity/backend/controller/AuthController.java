@@ -167,6 +167,25 @@ public class AuthController {
         return ResponseEntity.ok(buildJwtAuthResponse(user, jwt));
     }
 
+    /**
+     * Silently issues a fresh 30-day JWT if the caller still holds a valid, active session.
+     * Explicitly returns 401 if expired, invalid, or the user no longer exists.
+     */
+    @PostMapping("/refresh")
+    public ResponseEntity<?> refreshSession() {
+        User user = resolveAuthenticatedUser();
+        if (user == null) {
+            return ResponseEntity.status(401).body(Map.of(
+                    "error", "Session expired. Please log in again."));
+        }
+        UserDetailsImpl userDetails = UserDetailsImpl.build(user);
+        Authentication auth = new UsernamePasswordAuthenticationToken(
+                userDetails, null, userDetails.getAuthorities());
+        SecurityContextHolder.getContext().setAuthentication(auth);
+        String freshJwt = jwtUtils.generateJwtToken(auth);
+        return ResponseEntity.ok(buildJwtAuthResponse(user, freshJwt));
+    }
+
     @PostMapping("/change-password")
     public ResponseEntity<?> changePassword(@RequestBody Map<String, String> request) {
         User user = resolveAuthenticatedUser();

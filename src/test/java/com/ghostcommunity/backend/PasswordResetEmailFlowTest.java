@@ -282,4 +282,42 @@ class PasswordResetEmailFlowTest {
         assertEquals("jwt_token_2fa", ((JwtResponse) verifyResp.getBody()).getToken());
         assertNull(student.getTwoFactorCode());
     }
+
+    @Test
+    void refreshSession_renewsActiveTokenAndRejectsUnauthenticated() {
+        SecurityContextHolder.clearContext();
+        ResponseEntity<?> unauth = authController.refreshSession();
+        assertEquals(HttpStatus.UNAUTHORIZED, unauth.getStatusCode());
+
+        UserDetailsImpl principal = UserDetailsImpl.build(student);
+        Authentication auth = new UsernamePasswordAuthenticationToken(
+                principal, null, principal.getAuthorities());
+        SecurityContextHolder.getContext().setAuthentication(auth);
+        when(userRepository.findById(10L)).thenReturn(Optional.of(student));
+        when(jwtUtils.generateJwtToken(any())).thenReturn("fresh_jwt_30d");
+
+        ResponseEntity<?> renewed = authController.refreshSession();
+        assertEquals(HttpStatus.OK, renewed.getStatusCode());
+        assertTrue(renewed.getBody() instanceof JwtResponse);
+        assertEquals("fresh_jwt_30d", ((JwtResponse) renewed.getBody()).getToken());
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void jwtUtils_supportsThirtyDayLongExpirationWithoutOverflow() {
+        JwtUtils realJwtUtils = new JwtUtils();
+        org.springframework.test.util.ReflectionTestUtils.setField(realJwtUtils, "jwtSecret",
+                "404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970");
+        long thirtyDaysMs = 2592000000L;
+        org.springframework.test.util.ReflectionTestUtils.setField(realJwtUtils, "jwtExpirationMs", thirtyDaysMs);
+
+        UserDetailsImpl principal = UserDetailsImpl.build(student);
+        Authentication auth = new UsernamePasswordAuthenticationToken(
+                principal, null, principal.getAuthorities());
+        String token = realJwtUtils.generateJwtToken(auth);
+
+        assertTrue(realJwtUtils.validateJwtToken(token));
+        long remainingMs = realJwtUtils.getExpirationFromJwtToken(token).getTime() - System.currentTimeMillis();
+        assertTrue(remainingMs > 29L * 24 * 60 * 60 * 1000, "Token expiry must remain > 29 days");
+    }
 }

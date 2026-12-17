@@ -45,6 +45,22 @@ public class AdminController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ghostcommunity.backend.service.RallyMatchmakingService rallyMatchmakingService;
 
+    @org.springframework.beans.factory.annotation.Value("${admin.master-key:}")
+    private String adminMasterKey;
+
+    private boolean isValidMasterKey(String providedKey) {
+        if (adminMasterKey == null || adminMasterKey.isBlank()) {
+            return false;
+        }
+        if (providedKey == null) {
+            return false;
+        }
+        return java.security.MessageDigest.isEqual(
+                adminMasterKey.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                providedKey.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        );
+    }
+
     private void refreshRallyLeaderboard(Long collegeId) {
         if (rallyMatchmakingService != null && collegeId != null) {
             try {
@@ -83,29 +99,23 @@ public class AdminController {
         }
     }
 
-    // 0b. Claim Admin Access with Master Key (Mobile / Authenticated or by email)
+    // 0b. Claim Admin Access with Master Key (Requires authenticated user + configured ADMIN_MASTER_KEY)
     @PostMapping("/claim")
     public ResponseEntity<?> claimAdminAccess(@RequestBody Map<String, String> request) {
-        String key = request.get("key");
-        if (key == null || !key.trim().equals("admin123")) {
-            return ResponseEntity.status(403).body(Map.of("error", "Invalid admin master key. Use 'admin123'"));
+        String key = request != null ? request.get("key") : null;
+        if (adminMasterKey == null || adminMasterKey.isBlank()) {
+            return ResponseEntity.status(403).body(Map.of("error", "Admin master key claim is disabled on this server."));
+        }
+        if (!isValidMasterKey(key)) {
+            return ResponseEntity.status(403).body(Map.of("error", "Invalid admin master key."));
         }
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        User user = null;
-        if (authentication != null && authentication.getPrincipal() instanceof UserDetailsImpl userDetails) {
-            user = userRepository.findById(userDetails.getId()).orElse(null);
+        if (authentication == null || !(authentication.getPrincipal() instanceof UserDetailsImpl userDetails)) {
+            return ResponseEntity.status(401).body(Map.of("error", "Please log in before claiming admin access."));
         }
+        User user = userRepository.findById(userDetails.getId()).orElse(null);
         if (user == null) {
-            String email = request.get("email");
-            if (email != null && !email.trim().isEmpty()) {
-                user = userRepository.findByEmail(email.trim()).orElse(null);
-            }
-        }
-        if (user == null) {
-            user = userRepository.findAll().stream().findFirst().orElse(null);
-        }
-        if (user == null) {
-            return ResponseEntity.status(404).body(Map.of("error", "No users found in database to promote"));
+            return ResponseEntity.status(404).body(Map.of("error", "User not found."));
         }
         user.setAdmin(true);
         userRepository.save(user);
@@ -116,25 +126,21 @@ public class AdminController {
     // 0c. Web Admin Instant Login with Master Key
     @PostMapping("/claim-login")
     public ResponseEntity<?> claimLogin(@RequestBody Map<String, String> request) {
-        String key = request.get("key");
-        if (key == null || !key.trim().equals("admin123")) {
-            return ResponseEntity.status(403).body(Map.of("error", "Invalid admin master key. Use 'admin123'"));
+        String key = request != null ? request.get("key") : null;
+        if (adminMasterKey == null || adminMasterKey.isBlank()) {
+            return ResponseEntity.status(403).body(Map.of("error", "Master key login is disabled. Sign in with your Admin email & password."));
         }
-        // Find existing admin or elevate the first user
+        if (!isValidMasterKey(key)) {
+            return ResponseEntity.status(403).body(Map.of("error", "Invalid admin master key."));
+        }
+        // Only issue JWT for an existing admin user
         User admin = userRepository.findAll().stream()
                 .filter(User::isAdmin)
                 .findFirst()
-                .orElseGet(() -> {
-                    User first = userRepository.findAll().stream().findFirst().orElse(null);
-                    if (first != null) {
-                        first.setAdmin(true);
-                        return userRepository.save(first);
-                    }
-                    return null;
-                });
+                .orElse(null);
 
         if (admin == null) {
-            return ResponseEntity.status(404).body(Map.of("error", "No users found in database"));
+            return ResponseEntity.status(404).body(Map.of("error", "No admin account found in database."));
         }
 
         UserDetailsImpl userDetails = UserDetailsImpl.build(admin);
@@ -150,12 +156,17 @@ public class AdminController {
         ));
     }
 
-    // 0d. Purge All User Data with Master Key
+    // 0d. Purge All User Data (Requires authenticated Admin + configured ADMIN_MASTER_KEY)
     @PostMapping("/system/purge-all-user-data")
     public ResponseEntity<?> purgeAllUserData(@RequestBody Map<String, String> request) {
-        String key = request.get("key");
-        if (key == null || !key.trim().equals("admin123")) {
-            return ResponseEntity.status(403).body(Map.of("error", "Invalid admin master key. Use 'admin123'"));
+        try {
+            checkAdminAccess();
+        } catch (Exception e) {
+            return ResponseEntity.status(403).body(Map.of("error", "Admin authentication required."));
+        }
+        String key = request != null ? request.get("key") : null;
+        if (!isValidMasterKey(key)) {
+            return ResponseEntity.status(403).body(Map.of("error", "Invalid or missing admin master key."));
         }
         log.warn("ADMIN TRIGGERED FULL DATABASE PURGE - WIPING ALL USERS AND GENERATED DATA!");
         try {

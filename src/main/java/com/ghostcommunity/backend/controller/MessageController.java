@@ -405,12 +405,18 @@ public class MessageController {
         return ResponseEntity.ok(new MessageResponse("Message deleted successfully."));
     }
 
-    // SECRET DEBUG ENDPOINT FOR TESTING GREEN DOTS
+    // DEBUG ENDPOINT (Restricted to Admins Only)
     @GetMapping("/simulate/{sectionId}")
     public ResponseEntity<?> simulateIncomingMessage(@PathVariable Long sectionId) {
-        // Find a random user to be the author
-        User author = userRepository.findAll().stream().findFirst()
-                .orElseThrow(() -> new RuntimeException("No users exist"));
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !(authentication.getPrincipal() instanceof UserDetailsImpl userDetails)) {
+            return ResponseEntity.status(401).body(new MessageResponse("Unauthorized"));
+        }
+        User author = userRepository.findByIdWithSectionAndCollege(userDetails.getId())
+                .orElseThrow(() -> new RuntimeException("User not found"));
+        if (!author.isAdmin()) {
+            return ResponseEntity.status(403).body(new MessageResponse("Forbidden: Admin access required."));
+        }
         
         Section section = author.getCollege().getSections().stream()
                 .filter(s -> s.getId().equals(sectionId))

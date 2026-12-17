@@ -501,6 +501,8 @@ class ReportModerationTest {
 
     @Test
     void testPurgeAllUserData_InvalidKey() {
+        org.springframework.test.util.ReflectionTestUtils.setField(adminController, "adminMasterKey", "secureTestKey!");
+        reporter.setAdmin(true);
         ResponseEntity<?> res = adminController.purgeAllUserData(Map.of("key", "wrongKey"));
         assertEquals(403, res.getStatusCode().value());
         verify(jdbcTemplate, never()).execute(anyString());
@@ -508,9 +510,36 @@ class ReportModerationTest {
 
     @Test
     void testPurgeAllUserData_Success() {
-        ResponseEntity<?> res = adminController.purgeAllUserData(Map.of("key", "admin123"));
+        org.springframework.test.util.ReflectionTestUtils.setField(adminController, "adminMasterKey", "secureTestKey!");
+        reporter.setAdmin(true);
+        when(userRepository.findById(1L)).thenReturn(Optional.of(reporter));
+        ResponseEntity<?> res = adminController.purgeAllUserData(Map.of("key", "secureTestKey!"));
         assertEquals(200, res.getStatusCode().value());
         verify(jdbcTemplate, atLeastOnce()).execute(contains("TRUNCATE TABLE"));
+    }
+
+    @Test
+    void testAppMetaEndpoints_VersionPrivacyAndAccountDeletion() {
+        var controller = new com.ghostcommunity.backend.controller.AppMetaController();
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "latestVersionCode", 2);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "minVersionCode", 1);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                controller, "storeUrl", "https://play.google.com/store/apps/details?id=com.ghosthub.app");
+
+        ResponseEntity<Map<String, Object>> verResp = controller.getAppVersion();
+        assertEquals(200, verResp.getStatusCode().value());
+        assertEquals(2, verResp.getBody().get("latestVersionCode"));
+        assertEquals(1, verResp.getBody().get("minVersionCode"));
+        assertEquals("https://play.google.com/store/apps/details?id=com.ghosthub.app",
+                verResp.getBody().get("storeUrl"));
+
+        ResponseEntity<String> privResp = controller.privacyPolicy();
+        assertEquals(200, privResp.getStatusCode().value());
+        assertTrue(privResp.getBody().contains("supportghosthub@gmail.com"));
+
+        ResponseEntity<String> delResp = controller.accountDeletion();
+        assertEquals(200, delResp.getStatusCode().value());
+        assertTrue(delResp.getBody().contains("Delete Your GHOST Account"));
     }
 
     @Test

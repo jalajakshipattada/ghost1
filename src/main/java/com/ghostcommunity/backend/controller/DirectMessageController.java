@@ -48,7 +48,8 @@ public class DirectMessageController {
         java.time.LocalDateTime lastMessageTime,
         String chatMode,
         long unreadCount,
-        boolean partnerOnline
+        boolean partnerOnline,
+        boolean lastMessageSentByMe
     ) {}
 
     // GET /api/dm/unread-count
@@ -183,7 +184,8 @@ public class DirectMessageController {
                     m.getCreatedAt(),
                     m.getChatMode(),
                     unread,
-                    presenceService != null && presenceService.isUserOnline(partnerId)
+                    presenceService != null && presenceService.isUserOnline(partnerId),
+                    m.getSender() != null && myId.equals(m.getSender().getId())
             ));
         }
 

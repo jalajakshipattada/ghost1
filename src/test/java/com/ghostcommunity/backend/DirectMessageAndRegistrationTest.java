@@ -516,4 +516,45 @@ class DirectMessageAndRegistrationTest {
         assertTrue(ghostTypingOk);
         assertTrue(directTypingOk);
     }
+
+    @Test
+    void testGetInbox_MarksLastMessageSentByMeForRevealRequests() {
+        DirectMessage sentReveal = DirectMessage.builder()
+                .id(710L)
+                .sender(currentUser)
+                .receiver(partnerUser)
+                .content("Identity Reveal Request")
+                .messageType("REVEAL_REQUEST")
+                .chatMode("GHOST")
+                .isRead(false)
+                .createdAt(LocalDateTime.now())
+                .build();
+        when(dmRepository.findAllUserMessagesByMode(1L, "GHOST")).thenReturn(List.of(sentReveal));
+        when(dmRepository.countUnreadMessagesFromPartner(1L, 2L, "GHOST")).thenReturn(0L);
+
+        ResponseEntity<?> senderInboxResp = dmController.getInbox("GHOST");
+        List<?> senderList = (List<?>) senderInboxResp.getBody();
+        assertNotNull(senderList);
+        assertTrue(senderList.get(0).toString().contains("lastMessageSentByMe=true"));
+        assertTrue(senderList.get(0).toString().contains("unreadCount=0"));
+
+        DirectMessage receivedReveal = DirectMessage.builder()
+                .id(711L)
+                .sender(partnerUser)
+                .receiver(currentUser)
+                .content("Identity Reveal Request")
+                .messageType("REVEAL_REQUEST")
+                .chatMode("GHOST")
+                .isRead(false)
+                .createdAt(LocalDateTime.now())
+                .build();
+        when(dmRepository.findAllUserMessagesByMode(1L, "GHOST")).thenReturn(List.of(receivedReveal));
+        when(dmRepository.countUnreadMessagesFromPartner(1L, 2L, "GHOST")).thenReturn(1L);
+
+        ResponseEntity<?> recvInboxResp = dmController.getInbox("GHOST");
+        List<?> recvList = (List<?>) recvInboxResp.getBody();
+        assertNotNull(recvList);
+        assertTrue(recvList.get(0).toString().contains("lastMessageSentByMe=false"));
+        assertTrue(recvList.get(0).toString().contains("unreadCount=1"));
+    }
 }

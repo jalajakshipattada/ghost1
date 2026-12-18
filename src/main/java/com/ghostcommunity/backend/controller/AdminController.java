@@ -752,13 +752,15 @@ public class AdminController {
             messageRepository.deleteByCollegeId(collegeId);
         } catch (Exception ignored) {}
 
-        // 6. Delete posts for this college
+        // 6. Delete posts for this college safely (with likes, comments, saves)
         try {
             List<Post> posts = postRepository.findByCollegeIdOrderByCreatedAtDesc(collegeId, org.springframework.data.domain.Pageable.unpaged()).getContent();
             for (Post p : posts) {
-                postRepository.delete(p);
+                deletePostSafelyWithDependencies(p.getId());
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            log.warn("Delete college posts error: {}", e.getMessage());
+        }
 
         // 7. Delete college
         collegeRepository.delete(college);
@@ -1133,9 +1135,12 @@ public class AdminController {
 
     // 10. Delete Section Message
     @DeleteMapping("/messages/{id}")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> deleteMessage(@PathVariable Long id) {
         checkAdminAccess();
         messageRepository.findById(id).ifPresent(msg -> {
+            messageReactionRepository.deleteByMessageId(id);
+            reportRepository.detachReportsForMessage(id);
             messageRepository.delete(msg);
         });
         return ResponseEntity.ok(Map.of("message", "Message deleted successfully", "id", id));

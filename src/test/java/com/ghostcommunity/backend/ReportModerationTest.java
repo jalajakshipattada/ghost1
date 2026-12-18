@@ -675,4 +675,52 @@ class ReportModerationTest {
         assertEquals("RESOLVED", postReport.getStatus());
         assertEquals("WARNED_USER", postReport.getAdminAction());
     }
+
+    @Test
+    void testAdminDeleteMessage_CleansUpReactionsAndReportsBeforeDeletingMessage() {
+        when(userRepository.findById(1L)).thenReturn(Optional.of(reporter));
+
+        Message sharedMsg = Message.builder()
+                .id(800L)
+                .author(reportedUser)
+                .college(testCollege)
+                .destinationSection(testSection)
+                .messageType("POST_SHARE")
+                .content("[POST_SHARE]{\"postId\":62}")
+                .build();
+        when(messageRepository.findById(800L)).thenReturn(Optional.of(sharedMsg));
+
+        ResponseEntity<?> response = adminController.deleteMessage(800L);
+        assertEquals(200, response.getStatusCode().value());
+
+        var order = inOrder(messageReactionRepository, reportRepository, messageRepository);
+        order.verify(messageReactionRepository).deleteByMessageId(800L);
+        order.verify(reportRepository).detachReportsForMessage(800L);
+        order.verify(messageRepository).delete(sharedMsg);
+    }
+
+    @Test
+    void testAdminDeleteCollege_CleansUpPostDependenciesBeforeDeletingCollege() {
+        when(userRepository.findById(1L)).thenReturn(Optional.of(reporter));
+        when(collegeRepository.findById(1L)).thenReturn(Optional.of(testCollege));
+        when(sectionRepository.findByCollegeId(1L)).thenReturn(List.of());
+        when(userRepository.findByCollegeId(1L)).thenReturn(List.of());
+
+        Post collegePost = Post.builder()
+                .id(900L)
+                .author(reportedUser)
+                .college(testCollege)
+                .content("Liked post inside college")
+                .build();
+        when(postRepository.findByCollegeIdOrderByCreatedAtDesc(eq(1L), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(collegePost)));
+
+        ResponseEntity<?> response = adminController.deleteCollege(1L);
+        assertEquals(200, response.getStatusCode().value());
+
+        var order = inOrder(jdbcTemplate, postRepository, collegeRepository);
+        order.verify(jdbcTemplate).update("DELETE FROM post_likes WHERE post_id = ?", 900L);
+        order.verify(postRepository).deleteById(900L);
+        order.verify(collegeRepository).delete(testCollege);
+    }
 }

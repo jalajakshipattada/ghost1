@@ -38,6 +38,9 @@ public class MessageController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ghostcommunity.backend.service.NotificationService notificationService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ghostcommunity.backend.repository.ReportRepository reportRepository;
+
     /**
      * POST /api/messages/section/{sectionId}
      * Universal endpoint to send messages / post shares directly to a section.
@@ -367,6 +370,7 @@ public class MessageController {
     }
 
     @DeleteMapping("/{messageId}")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> deleteMessage(@PathVariable Long messageId) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
@@ -392,7 +396,15 @@ public class MessageController {
             }
         }
 
-        // 3. Delete it permanently from the database
+        // 3. Clean up foreign-key references (reactions & reports) before deleting the message
+        if (messageReactionRepository != null) {
+            messageReactionRepository.deleteByMessageId(messageId);
+        }
+        if (reportRepository != null) {
+            reportRepository.detachReportsForMessage(messageId);
+        }
+
+        // 4. Delete it permanently from the database
         messageRepository.delete(message);
 
         // 4. Broadcast a "DELETE" event to the live WebSocket!

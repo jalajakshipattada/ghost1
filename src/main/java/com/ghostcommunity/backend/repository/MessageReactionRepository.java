@@ -32,6 +32,11 @@ public interface MessageReactionRepository extends JpaRepository<MessageReaction
 
     @org.springframework.data.jpa.repository.Modifying
     @org.springframework.transaction.annotation.Transactional
+    @Query("DELETE FROM MessageReaction r WHERE r.message.id = :messageId")
+    void deleteByMessageId(@Param("messageId") Long messageId);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
     @Query("DELETE FROM MessageReaction r WHERE r.message.destinationSection.id = :sectionId")
     void deleteBySectionId(@Param("sectionId") Long sectionId);
 

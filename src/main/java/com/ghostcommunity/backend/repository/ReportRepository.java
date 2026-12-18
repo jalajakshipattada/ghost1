@@ -40,6 +40,11 @@ public interface ReportRepository extends JpaRepository<Report, Long> {
 
     @org.springframework.data.jpa.repository.Modifying
     @org.springframework.transaction.annotation.Transactional
+    @Query("UPDATE Report r SET r.reportedMessage = null WHERE r.reportedMessage.id = :messageId")
+    void detachReportsForMessage(@Param("messageId") Long messageId);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
     @Query("UPDATE Report r SET r.reportedMessage = null WHERE r.reportedMessage.destinationSection.id = :sectionId")
     void detachReportsForSection(@Param("sectionId") Long sectionId);
 

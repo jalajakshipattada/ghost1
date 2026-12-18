@@ -69,6 +69,9 @@ class PostShareFlowTest {
     private NotificationService notificationService;
 
     @Mock
+    private ReportRepository reportRepository;
+
+    @Mock
     private Authentication authentication;
 
     @Mock
@@ -707,5 +710,28 @@ class PostShareFlowTest {
         assertEquals("ShadowBob", viewer.get("ghostName"));
         assertFalse(viewer.toString().contains("Bob Real Secret"));
         assertFalse(viewer.containsKey("realName"));
+    }
+
+    @Test
+    void testDeleteCommunitySharedPostMessage_CleansReactionsAndReportsBeforeDelete() {
+        org.springframework.test.util.ReflectionTestUtils.setField(messageController, "reportRepository", reportRepository);
+        Message sharedMsg = Message.builder()
+                .id(450L)
+                .author(sharerB)
+                .college(testCollege)
+                .destinationSection(testSection)
+                .messageType("POST_SHARE")
+                .content("[POST_SHARE]{\"postId\":62}")
+                .build();
+        when(userRepository.findById(sharerB.getId())).thenReturn(Optional.of(sharerB));
+        when(messageRepository.findById(450L)).thenReturn(Optional.of(sharedMsg));
+
+        ResponseEntity<?> resp = messageController.deleteMessage(450L);
+        assertEquals(HttpStatus.OK, resp.getStatusCode());
+
+        var order = inOrder(messageReactionRepository, reportRepository, messageRepository);
+        order.verify(messageReactionRepository).deleteByMessageId(450L);
+        order.verify(reportRepository).detachReportsForMessage(450L);
+        order.verify(messageRepository).delete(sharedMsg);
     }
 }

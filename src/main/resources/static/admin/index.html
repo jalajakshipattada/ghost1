@@ -705,40 +705,46 @@
       }).join('');
     }
 
+    async function submitReportAction(id, payload) {
+      try {
+        const res = await fetch(`/api/admin/reports/${id}/action`, {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+          let errMsg = `Failed (${res.status})`;
+          try {
+            const body = await res.json();
+            errMsg = body.error || body.message || errMsg;
+          } catch (_) {}
+          alert('Could not apply moderation action: ' + errMsg);
+          if (res.status === 401) logout();
+          return;
+        }
+        await loadReports();
+        await loadStats();
+      } catch (e) {
+        alert('Network error applying moderation action: ' + (e.message || e));
+      }
+    }
+
     async function promptWarnUser(id) {
       const defaultWarn = "Your content was reported and removed for violating campus community guidelines. Continued violations will result in account suspension.";
       const msg = prompt("Enter official warning message to send to user:", defaultWarn);
       if (msg === null) return;
-      await fetch(`/api/admin/reports/${id}/action`, {
-        method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'WARN_USER', warningMessage: msg.trim() })
-      });
-      loadReports();
-      loadStats();
+      await submitReportAction(id, { action: 'WARN_USER', warningMessage: msg.trim() });
     }
 
     async function promptSuspendUser(id) {
       const reason = prompt("Enter reason for suspension:", "Suspended by campus moderation for community guideline violations.");
       if (reason === null) return;
-      await fetch(`/api/admin/reports/${id}/action`, {
-        method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'BAN_USER', notes: reason.trim() })
-      });
-      loadReports();
-      loadStats();
+      await submitReportAction(id, { action: 'BAN_USER', notes: reason.trim() });
     }
 
     async function actReport(id, action) {
       if (!confirm(`Apply action "${action}" to report #${id}?`)) return;
-      await fetch(`/api/admin/reports/${id}/action`, {
-        method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action })
-      });
-      loadReports();
-      loadStats();
+      await submitReportAction(id, { action });
     }
 
     function groupSectionsByChip(sections) {

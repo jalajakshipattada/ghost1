@@ -348,6 +348,59 @@ public class AdminController {
         ));
     }
 
+    private void deletePostSafelyWithDependencies(Long postId) {
+        if (postId == null) {
+            return;
+        }
+        if (jdbcTemplate != null) {
+            jdbcTemplate.update("DELETE FROM comment_likes WHERE comment_id IN (SELECT id FROM comments WHERE post_id = ?)", postId);
+            jdbcTemplate.update("UPDATE comments SET parent_comment_id = NULL WHERE post_id = ?", postId);
+            jdbcTemplate.update("DELETE FROM comments WHERE post_id = ?", postId);
+            jdbcTemplate.update("DELETE FROM post_likes WHERE post_id = ?", postId);
+            jdbcTemplate.update("DELETE FROM saved_posts WHERE post_id = ?", postId);
+        }
+
+        try {
+            postRepository.deleteById(postId);
+        } catch (org.springframework.dao.EmptyResultDataAccessException ignored) {
+        }
+
+        String unavailablePayload = "[POST_UNAVAILABLE]{\"postId\":" + postId + ",\"message\":\"This post is unavailable because it has been deleted.\"}";
+        try {
+            if (jdbcTemplate != null) {
+                List<Long> sectionIds = jdbcTemplate.queryForList(
+                        "SELECT DISTINCT destination_section_id FROM messages WHERE (message_type = 'POST_SHARE' OR content LIKE '%[POST_SHARE]%') AND (content LIKE ? OR content LIKE ?)",
+                        Long.class,
+                        "%\"postId\":" + postId + ",%", "%\"postId\":" + postId + "}%"
+                );
+
+                jdbcTemplate.update(
+                        "UPDATE messages SET content = ?, message_type = 'POST_UNAVAILABLE' WHERE (message_type = 'POST_SHARE' OR content LIKE '%[POST_SHARE]%') AND (content LIKE ? OR content LIKE ?)",
+                        unavailablePayload, "%\"postId\":" + postId + ",%", "%\"postId\":" + postId + "}%"
+                );
+                jdbcTemplate.update(
+                        "UPDATE direct_messages SET content = ?, message_type = 'POST_UNAVAILABLE' WHERE (message_type = 'POST_SHARE' OR content LIKE '%[POST_SHARE]%') AND (content LIKE ? OR content LIKE ?)",
+                        unavailablePayload, "%\"postId\":" + postId + ",%", "%\"postId\":" + postId + "}%"
+                );
+
+                if (messagingTemplate != null && sectionIds != null) {
+                    for (Long secId : sectionIds) {
+                        if (secId != null) {
+                            try {
+                                messagingTemplate.convertAndSend("/topic/section/" + secId, (Object) Map.of(
+                                        "action", "POST_UNAVAILABLE",
+                                        "postId", postId
+                                ));
+                            } catch (Exception ignored) {}
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Failed to update post shares for deleted post {}: {}", postId, e.getMessage());
+        }
+    }
+
     private void maskOrDeleteReportedContent(Report report) {
         if (report.getReportedMessage() != null) {
             try {
@@ -359,11 +412,7 @@ public class AdminController {
                 log.error("Failed to mask reported message: {}", e.getMessage());
             }
         } else if ("POST".equalsIgnoreCase(report.getChatType()) && report.getDirectMessageId() != null) {
-            try {
-                postRepository.deleteById(report.getDirectMessageId());
-            } catch (Exception e) {
-                log.error("Failed to delete reported post: {}", e.getMessage());
-            }
+            deletePostSafelyWithDependencies(report.getDirectMessageId());
         } else if (report.getDirectMessageId() != null) {
             try {
                 directMessageRepository.findById(report.getDirectMessageId()).ifPresent(dm -> {
@@ -1078,53 +1127,7 @@ public class AdminController {
     @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> deleteBroadcastPost(@PathVariable Long id) {
         checkAdminAccess();
-        postRepository.findById(id).ifPresent(post -> {
-            try {
-                if (jdbcTemplate != null) {
-                    jdbcTemplate.execute("DELETE FROM comment_likes WHERE comment_id IN (SELECT id FROM comments WHERE post_id = " + id + ")");
-                    jdbcTemplate.execute("DELETE FROM comments WHERE post_id = " + id);
-                    jdbcTemplate.execute("DELETE FROM post_likes WHERE post_id = " + id);
-                    jdbcTemplate.execute("DELETE FROM saved_posts WHERE post_id = " + id);
-                }
-            } catch (Exception ignored) {}
-            postRepository.delete(post);
-        });
-
-        String unavailablePayload = "[POST_UNAVAILABLE]{\"postId\":" + id + ",\"message\":\"This post is unavailable because it has been deleted.\"}";
-        try {
-            if (jdbcTemplate != null) {
-                List<Long> sectionIds = jdbcTemplate.queryForList(
-                        "SELECT DISTINCT destination_section_id FROM messages WHERE (message_type = 'POST_SHARE' OR content LIKE '%[POST_SHARE]%') AND (content LIKE ? OR content LIKE ?)",
-                        Long.class,
-                        "%\"postId\":" + id + ",%", "%\"postId\":" + id + "}%"
-                );
-
-                jdbcTemplate.update(
-                        "UPDATE messages SET content = ?, message_type = 'POST_UNAVAILABLE' WHERE (message_type = 'POST_SHARE' OR content LIKE '%[POST_SHARE]%') AND (content LIKE ? OR content LIKE ?)",
-                        unavailablePayload, "%\"postId\":" + id + ",%", "%\"postId\":" + id + "}%"
-                );
-                jdbcTemplate.update(
-                        "UPDATE direct_messages SET content = ?, message_type = 'POST_UNAVAILABLE' WHERE (message_type = 'POST_SHARE' OR content LIKE '%[POST_SHARE]%') AND (content LIKE ? OR content LIKE ?)",
-                        unavailablePayload, "%\"postId\":" + id + ",%", "%\"postId\":" + id + "}%"
-                );
-
-                if (messagingTemplate != null && sectionIds != null) {
-                    for (Long secId : sectionIds) {
-                        if (secId != null) {
-                            try {
-                                messagingTemplate.convertAndSend("/topic/section/" + secId, (Object) Map.of(
-                                        "action", "POST_UNAVAILABLE",
-                                        "postId", id
-                                ));
-                            } catch (Exception ignored) {}
-                        }
-                    }
-                }
-            }
-        } catch (Exception e) {
-            log.warn("Failed to update post shares for deleted broadcast post {}: {}", id, e.getMessage());
-        }
-
+        deletePostSafelyWithDependencies(id);
         return ResponseEntity.ok(Map.of("message", "Post deleted successfully", "id", id));
     }
 

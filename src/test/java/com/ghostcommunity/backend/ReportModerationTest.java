@@ -607,4 +607,72 @@ class ReportModerationTest {
         assertEquals("https://res.cloudinary.com/demo/video/upload/v1/clip.mp4", cap.getValue().getMediaUrl());
         assertEquals("VIDEO", cap.getValue().getMediaType());
     }
+
+    @Test
+    void testActionReport_DeleteContentOnPost_CleansUpDependenciesBeforeDeletingPost() {
+        when(userRepository.findById(1L)).thenReturn(Optional.of(reporter));
+
+        Post likedPost = Post.builder()
+                .id(62L)
+                .author(reportedUser)
+                .college(testCollege)
+                .content("Reported flower photo")
+                .imageUrl("https://res.cloudinary.com/demo/image/upload/v1/flower.jpg")
+                .build();
+        Report postReport = Report.builder()
+                .id(500L)
+                .reporter(reporter)
+                .reportedUser(reportedUser)
+                .directMessageId(62L)
+                .chatType("POST")
+                .reason("Spam / Misleading")
+                .status("PENDING")
+                .build();
+
+        when(reportRepository.findById(500L)).thenReturn(Optional.of(postReport));
+
+        ResponseEntity<?> response = adminController.actionReport(500L, Map.of("action", "DELETE_MESSAGE"));
+        assertEquals(200, response.getStatusCode().value());
+
+        var order = inOrder(jdbcTemplate, postRepository);
+        order.verify(jdbcTemplate).update("DELETE FROM comment_likes WHERE comment_id IN (SELECT id FROM comments WHERE post_id = ?)", 62L);
+        order.verify(jdbcTemplate).update("UPDATE comments SET parent_comment_id = NULL WHERE post_id = ?", 62L);
+        order.verify(jdbcTemplate).update("DELETE FROM comments WHERE post_id = ?", 62L);
+        order.verify(jdbcTemplate).update("DELETE FROM post_likes WHERE post_id = ?", 62L);
+        order.verify(jdbcTemplate).update("DELETE FROM saved_posts WHERE post_id = ?", 62L);
+        order.verify(postRepository).deleteById(62L);
+
+        assertEquals("RESOLVED", postReport.getStatus());
+        assertEquals("DELETED_MESSAGE", postReport.getAdminAction());
+    }
+
+    @Test
+    void testActionReport_WarnUserOnPost_SendsWarningAndSafelyDeletesPost() {
+        when(userRepository.findById(1L)).thenReturn(Optional.of(reporter));
+
+        Report postReport = Report.builder()
+                .id(501L)
+                .reporter(reporter)
+                .reportedUser(reportedUser)
+                .directMessageId(63L)
+                .chatType("POST")
+                .reason("Harassment")
+                .status("PENDING")
+                .build();
+
+        when(reportRepository.findById(501L)).thenReturn(Optional.of(postReport));
+
+        ResponseEntity<?> response = adminController.actionReport(
+                501L,
+                Map.of("action", "WARN_USER", "warningMessage", "Please follow campus rules")
+        );
+        assertEquals(200, response.getStatusCode().value());
+
+        assertEquals(1, reportedUser.getWarningCount());
+        assertEquals("Please follow campus rules", reportedUser.getWarningMessage());
+        verify(jdbcTemplate).update("DELETE FROM post_likes WHERE post_id = ?", 63L);
+        verify(postRepository).deleteById(63L);
+        assertEquals("RESOLVED", postReport.getStatus());
+        assertEquals("WARNED_USER", postReport.getAdminAction());
+    }
 }

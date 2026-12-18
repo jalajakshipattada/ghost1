@@ -42,6 +42,9 @@ public class NotificationService {
     private final UserRepository userRepository;
     private final SimpMessagingTemplate messagingTemplate;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ghostcommunity.backend.repository.PostRepository postRepository;
+
     @Value("${FIREBASE_SERVICE_ACCOUNT_JSON:}")
     private String firebaseServiceAccountJson;
 
@@ -211,7 +214,24 @@ public class NotificationService {
         }
         User liker = userRepository.findByIdWithSectionAndCollege(likerId)
                 .orElseGet(() -> userRepository.findById(likerId).orElse(null));
-        String actorTag = formatRealActorTag(liker);
+
+        boolean useGhostIdentity = false;
+        if (postRepository != null && postId != null) {
+            var post = postRepository.findById(postId).orElse(null);
+            if (post != null) {
+                boolean isPostDirect = post.getContent() != null && post.getContent().startsWith("[DIRECT");
+                boolean isOfficialBroadcast = Boolean.TRUE.equals(post.getIsPinned())
+                        || "AD".equalsIgnoreCase(post.getMediaType())
+                        || (post.getContent() != null && post.getContent().startsWith("[OFFICIAL ADMIN]"));
+                useGhostIdentity = !isPostDirect
+                        && !isOfficialBroadcast
+                        && post.getAuthor() != null
+                        && post.getAuthor().getId() != null
+                        && post.getAuthor().getId().equals(likerId);
+            }
+        }
+
+        String actorTag = useGhostIdentity ? formatGhostActorTag(liker) : formatRealActorTag(liker);
         String title = actorTag + " liked your comment";
         String commentPreview = cleanCommentSnippet(commentContent);
         String body = commentPreview.isEmpty() ? "Tap to view comment" : commentPreview;
@@ -224,6 +244,13 @@ public class NotificationService {
         }
 
         deliverToUsers(List.of(recipient), "LIKE", title, body, String.valueOf(postId), null, actorTag, data);
+    }
+
+    public static String formatGhostActorTag(User user) {
+        String ghost = (user != null && user.getGhostName() != null && !user.getGhostName().isBlank())
+                ? user.getGhostName().trim()
+                : "Ghost";
+        return "\uD83D\uDC7B " + ghost;
     }
 
     @Async

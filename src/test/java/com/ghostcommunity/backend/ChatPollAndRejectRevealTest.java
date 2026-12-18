@@ -243,4 +243,112 @@ class ChatPollAndRejectRevealTest {
                 eq(3L)
         );
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testGetPollVotes_ExposesGhostIdentitiesOnlyAndMarksMe() {
+        Poll poll = Poll.builder().id(88L).question("Trip spot?").author(me).build();
+        PollOption opt1 = PollOption.builder().id(301L).text("Madikeri").poll(poll).voteCount(2).build();
+        PollOption opt2 = PollOption.builder().id(302L).text("Coorg").poll(poll).voteCount(0).build();
+
+        PollVote v1 = PollVote.builder().id(1L).poll(poll).option(opt1).user(me).build();
+        PollVote v2 = PollVote.builder().id(2L).poll(poll).option(opt1).user(partner).build();
+
+        when(pollRepository.findById(88L)).thenReturn(Optional.of(poll));
+        when(pollOptionRepository.findByPollIdOrderByIdAsc(88L)).thenReturn(List.of(opt1, opt2));
+        when(pollVoteRepository.findByPollIdOrderByIdAsc(88L)).thenReturn(List.of(v1, v2));
+
+        ResponseEntity<?> resp = pollController.getPollVotes(88L);
+        assertEquals(HttpStatus.OK, resp.getStatusCode());
+
+        Map<String, Object> body = (Map<String, Object>) resp.getBody();
+        assertNotNull(body);
+        assertEquals(2, body.get("totalVotes"));
+
+        List<Map<String, Object>> opts = (List<Map<String, Object>>) body.get("options");
+        assertEquals(2, opts.size());
+
+        List<Map<String, Object>> opt1Voters = (List<Map<String, Object>>) opts.get(0).get("voters");
+        assertEquals(2, opt1Voters.size());
+
+        Map<String, Object> firstVoter = opt1Voters.get(0);
+        assertEquals(true, firstVoter.get("isMe"));
+        assertEquals("PhantomMe", firstVoter.get("ghostName"));
+        assertFalse(firstVoter.containsKey("realName"));
+        assertFalse(firstVoter.containsKey("profileImageUrl"));
+
+        Map<String, Object> secondVoter = opt1Voters.get(1);
+        assertEquals(false, secondVoter.get("isMe"));
+        assertEquals("ShadowPartner", secondVoter.get("ghostName"));
+        assertFalse(secondVoter.containsKey("realName"));
+        assertFalse(secondVoter.containsKey("email"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testVoteOnPoll_SameOptionTogglesOffVote() {
+        Poll poll = Poll.builder().id(89L).question("Snack time?").author(partner).build();
+        PollOption opt1 = PollOption.builder().id(401L).text("Coffee").poll(poll).voteCount(1).build();
+        PollVote existing = PollVote.builder().id(10L).poll(poll).option(opt1).user(me).build();
+
+        when(pollRepository.findById(89L)).thenReturn(Optional.of(poll));
+        when(pollOptionRepository.findById(401L)).thenReturn(Optional.of(opt1));
+        when(pollVoteRepository.findByPollIdAndUserId(89L, 1L)).thenReturn(Optional.of(existing));
+        when(pollOptionRepository.findByPollIdOrderByIdAsc(89L)).thenReturn(List.of(opt1));
+        when(pollVoteRepository.findByPollIdOrderByIdAsc(89L)).thenReturn(List.of());
+
+        ResponseEntity<?> resp = pollController.voteOnPoll(89L, 401L);
+        assertEquals(HttpStatus.OK, resp.getStatusCode());
+
+        verify(pollVoteRepository).delete(existing);
+        assertEquals(0, opt1.getVoteCount());
+
+        Map<String, Object> body = (Map<String, Object>) resp.getBody();
+        assertNotNull(body);
+        assertEquals("Vote removed", body.get("message"));
+        assertEquals(0, body.get("totalVotes"));
+        assertEquals(false, body.get("hasVoted"));
+    }
+
+    @Test
+    void testGhostPostCommentLike_UsesGhostNameForPostAuthorAndRealNameForOthers() {
+        var notifRepo = mock(AppNotificationRepository.class);
+        var postRepo = mock(PostRepository.class);
+        var svc = new NotificationService(notifRepo, userRepository, messagingTemplate);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "postRepository", postRepo);
+
+        // me (id=1, GhostName="PhantomMe", RealName="Me Real") posted anonymously (no [DIRECT prefix).
+        // partner (id=2) commented on post 500.
+        Post ghostPost = Post.builder().id(500L).author(me).content("Secret confession").build();
+        User thirdUser = User.builder()
+                .id(3L)
+                .email("third@college.edu")
+                .realName("Third Person")
+                .ghostName("ThirdGhost")
+                .isAdmin(false)
+                .build();
+
+        when(postRepo.findById(500L)).thenReturn(Optional.of(ghostPost));
+        when(userRepository.findById(2L)).thenReturn(Optional.of(partner));
+        when(userRepository.findByIdWithSectionAndCollege(1L)).thenReturn(Optional.of(me));
+        when(userRepository.findByIdWithSectionAndCollege(3L)).thenReturn(Optional.of(thirdUser));
+
+        // 1. Ghost post author (me, id=1) likes partner's comment -> notification MUST show Ghost Name, NOT Real Name
+        svc.notifyCommentLike(500L, 600L, 2L, 1L, "Nice!");
+        verify(notifRepo, times(1)).saveAll(anyList());
+        verify(notifRepo, times(0)).save(any());
+        // Assert via actorName passed to messagingTemplate / AppNotification
+        ArgumentCaptor<Object> payloadCap = ArgumentCaptor.forClass(Object.class);
+        verify(messagingTemplate, atLeastOnce()).convertAndSend(eq("/topic/user/2/notifications"), payloadCap.capture());
+        String firstJson = payloadCap.getValue().toString();
+        assertTrue(firstJson.contains("PhantomMe"));
+        assertFalse(firstJson.contains("Me Real"));
+
+        // 2. Third person (id=3) likes partner's comment -> shows Third Person's Real Name
+        svc.notifyCommentLike(500L, 600L, 2L, 3L, "Nice!");
+        verify(messagingTemplate, times(2)).convertAndSend(eq("/topic/user/2/notifications"), payloadCap.capture());
+        String secondJson = payloadCap.getValue().toString();
+        assertTrue(secondJson.contains("Third Person"));
+        assertFalse(secondJson.contains("ThirdGhost"));
+    }
 }

@@ -44,8 +44,11 @@ public interface DirectMessageRepository extends JpaRepository<DirectMessage, Lo
     @Query("SELECT COUNT(m) FROM DirectMessage m WHERE m.receiver.id = :myId AND (m.isRead = false OR m.isRead IS NULL) AND (m.deletedByReceiver = false OR m.deletedByReceiver IS NULL)")
     long countTotalUnread(@Param("myId") Long myId);
 
+    @org.springframework.data.jpa.repository.Query("SELECT m FROM DirectMessage m WHERE m.content LIKE '[POLL]%' AND (m.content LIKE CONCAT('%\"pollId\":', :pollId, ',%') OR m.content LIKE CONCAT('%\"pollId\":', :pollId, '}%')) ORDER BY m.id DESC")
+    List<DirectMessage> findPollDirectMessages(@Param("pollId") Long pollId);
+
     @org.springframework.data.jpa.repository.Modifying
     @org.springframework.transaction.annotation.Transactional
     @Query("UPDATE DirectMessage m SET m.isRead = true WHERE m.receiver.id = :myId AND m.sender.id = :partnerId AND UPPER(COALESCE(m.chatMode, 'DIRECT')) = UPPER(:mode) AND (m.isRead = false OR m.isRead IS NULL)")
-    int markMessagesAsRead(@Param("myId") Long myId, @Param("partnerId") Long partnerId, @Param("mode") String mode);
+    int markMessagesAsRead(@Param("myId") Long myId, @Param("partnerId") Long userId, @Param("mode") String mode);
 }

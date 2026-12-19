@@ -171,4 +171,21 @@ class R2MediaStorageTest {
         ResponseEntity<?> serverError = controller.uploadFile(broken);
         assertEquals(500, serverError.getStatusCode().value());
     }
+
+    @Test
+    void buildsRealS3ClientWithoutApacheHttpClientClassConflict() {
+        R2StorageService realClientService = new R2StorageService(
+                "ghost-media",
+                "https://198a49cfbf915221243e42ff07cacd27.r2.cloudflarestorage.com",
+                "https://pub-4b00e12a09bb4334a54218b82818f536.r2.dev",
+                "access-key",
+                "secret-key"
+        );
+        try {
+            S3Client client = realClientService.getOrCreateClient();
+            assertNotNull(client);
+        } finally {
+            realClientService.closeClient();
+        }
+    }
 }

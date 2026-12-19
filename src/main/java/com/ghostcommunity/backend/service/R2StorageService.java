@@ -9,6 +9,7 @@ import org.springframework.web.multipart.MultipartFile;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
@@ -151,7 +152,7 @@ public class R2StorageService {
         return CONTENT_TYPE_EXTENSIONS.getOrDefault(normalizedContentType, "");
     }
 
-    private S3Client getOrCreateClient() {
+    S3Client getOrCreateClient() {
         S3Client client = this.s3Client;
         if (client != null) {
             return client;
@@ -159,6 +160,7 @@ public class R2StorageService {
         synchronized (this) {
             if (this.s3Client == null) {
                 this.s3Client = S3Client.builder()
+                        .httpClientBuilder(UrlConnectionHttpClient.builder())
                         .endpointOverride(URI.create(endpoint))
                         .region(Region.of("auto"))
                         .credentialsProvider(
@@ -169,6 +171,7 @@ public class R2StorageService {
                         .serviceConfiguration(
                                 S3Configuration.builder()
                                         .pathStyleAccessEnabled(true)
+                                        .chunkedEncodingEnabled(false)
                                         .build()
                         )
                         .build();

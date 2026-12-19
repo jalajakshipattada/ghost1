@@ -44,6 +44,84 @@ public class FeedController {
     private com.ghostcommunity.backend.service.NotificationService notificationService;
 
     public Map<String, Object> formatPostMap(Post post, User user) {
+        int score = postLikeRepository.getScoreByPostId(post.getId());
+        var myLikeOpt = postLikeRepository.findByPostIdAndUserId(post.getId(), user.getId());
+        int myVote = myLikeOpt.map(l -> l.getVoteValue() != null ? l.getVoteValue() : 1).orElse(0);
+        long commentsCount = commentRepository.countByPostId(post.getId());
+        boolean isSavedByMe = savedPostRepository.existsByUserIdAndPostId(user.getId(), post.getId());
+        return formatPostMapWithStats(post, user, score, myVote, commentsCount, isSavedByMe);
+    }
+
+    /**
+     * Formats a page of posts using batched DB queries instead of 4 per-post N+1 queries.
+     */
+    private List<Map<String, Object>> formatPostList(
+            List<Post> posts,
+            User user,
+            Map<Long, Integer> precomputedScores,
+            Map<Long, Long> precomputedCommentCounts
+    ) {
+        if (posts == null || posts.isEmpty()) {
+            return List.of();
+        }
+        List<Long> postIds = posts.stream()
+                .map(Post::getId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .collect(Collectors.toList());
+
+        Map<Long, Integer> scoreMap = precomputedScores != null ? new HashMap<>(precomputedScores) : new HashMap<>();
+        Map<Long, Long> commentCountMap = precomputedCommentCounts != null ? new HashMap<>(precomputedCommentCounts) : new HashMap<>();
+        Map<Long, Integer> myVoteMap = new HashMap<>();
+        Set<Long> savedPostIds = new HashSet<>();
+
+        if (!postIds.isEmpty()) {
+            List<Long> missingScoreIds = postIds.stream().filter(id -> !scoreMap.containsKey(id)).collect(Collectors.toList());
+            if (!missingScoreIds.isEmpty()) {
+                try {
+                    for (Object[] row : postLikeRepository.getScoresByPostIds(missingScoreIds)) {
+                        scoreMap.put((Long) row[0], ((Number) row[1]).intValue());
+                    }
+                } catch (Exception ignored) {}
+            }
+            List<Long> missingCommentIds = postIds.stream().filter(id -> !commentCountMap.containsKey(id)).collect(Collectors.toList());
+            if (!missingCommentIds.isEmpty()) {
+                try {
+                    for (Object[] row : commentRepository.countCommentsByPostIds(missingCommentIds)) {
+                        commentCountMap.put((Long) row[0], ((Number) row[1]).longValue());
+                    }
+                } catch (Exception ignored) {}
+            }
+            try {
+                for (Object[] row : postLikeRepository.findUserVotesByPostIds(user.getId(), postIds)) {
+                    myVoteMap.put((Long) row[0], ((Number) row[1]).intValue());
+                }
+            } catch (Exception ignored) {}
+            try {
+                savedPostIds.addAll(savedPostRepository.findSavedPostIds(user.getId(), postIds));
+            } catch (Exception ignored) {}
+        }
+
+        return posts.stream()
+                .map(post -> formatPostMapWithStats(
+                        post,
+                        user,
+                        scoreMap.getOrDefault(post.getId(), 0),
+                        myVoteMap.getOrDefault(post.getId(), 0),
+                        commentCountMap.getOrDefault(post.getId(), 0L),
+                        savedPostIds.contains(post.getId())
+                ))
+                .collect(Collectors.toList());
+    }
+
+    private Map<String, Object> formatPostMapWithStats(
+            Post post,
+            User user,
+            int score,
+            int myVote,
+            long commentsCount,
+            boolean isSavedByMe
+    ) {
         Map<String, Object> map = new HashMap<>();
         map.put("id", post.getId());
 
@@ -116,17 +194,13 @@ public class FeedController {
         map.put("isAdminPost", isAdminPost);
         map.put("createdAt", post.getCreatedAt() != null ? post.getCreatedAt().toString() + "Z" : null);
 
-        int score = postLikeRepository.getScoreByPostId(post.getId());
-        var myLikeOpt = postLikeRepository.findByPostIdAndUserId(post.getId(), user.getId());
-        int myVote = myLikeOpt.map(l -> l.getVoteValue() != null ? l.getVoteValue() : 1).orElse(0);
-
         map.put("score", score);
         map.put("myVote", myVote);
         map.put("likesCount", score);
-        map.put("commentsCount", commentRepository.countByPostId(post.getId()));
+        map.put("commentsCount", commentsCount);
         map.put("sharesCount", post.getSharesCount() != null ? post.getSharesCount() : 0);
         map.put("isLikedByMe", myVote == 1);
-        map.put("isSavedByMe", savedPostRepository.existsByUserIdAndPostId(user.getId(), post.getId()));
+        map.put("isSavedByMe", isSavedByMe);
 
         String actionUrl = post.getActionUrl() != null ? post.getActionUrl() : "";
         if (actionUrl.isBlank() && post.getContent() != null && post.getContent().contains("🔗 ")) {
@@ -177,9 +251,7 @@ public class FeedController {
                 postsPage = postRepository.searchByCollegeAndQuery(
                     user.getCollege().getId(), query.trim(), PageRequest.of(page, size));
             }
-            List<Map<String, Object>> feed = postsPage.stream()
-                    .map(post -> formatPostMap(post, user))
-                    .collect(Collectors.toList());
+            List<Map<String, Object>> feed = formatPostList(postsPage.getContent(), user, null, null);
 
             Map<String, Object> response = new HashMap<>();
             response.put("content", feed);
@@ -248,9 +320,7 @@ public class FeedController {
         int toIndex = Math.min(fromIndex + size, allRanked.size());
         List<Post> pagedPosts = allRanked.subList(fromIndex, toIndex);
 
-        List<Map<String, Object>> feed = pagedPosts.stream()
-                .map(post -> formatPostMap(post, user))
-                .collect(Collectors.toList());
+        List<Map<String, Object>> feed = formatPostList(pagedPosts, user, likeScoreMap, commentCountMap);
 
         int totalPages = (int) Math.ceil((double) allRanked.size() / Math.max(1, size));
         Map<String, Object> response = new HashMap<>();
@@ -266,9 +336,7 @@ public class FeedController {
         User user = getCurrentUser();
         Page<Post> postsPage = postRepository.findByAuthorIdOrderByCreatedAtDesc(
                 user.getId(), PageRequest.of(page, size));
-        List<Map<String, Object>> feed = postsPage.stream()
-                .map(post -> formatPostMap(post, user))
-                .collect(Collectors.toList());
+        List<Map<String, Object>> feed = formatPostList(postsPage.getContent(), user, null, null);
 
         Map<String, Object> response = new HashMap<>();
         response.put("content", feed);
@@ -283,9 +351,11 @@ public class FeedController {
         User user = getCurrentUser();
         Page<SavedPost> savedPage = savedPostRepository.findByUserIdOrderByCreatedAtDesc(
                 user.getId(), PageRequest.of(page, size));
-        List<Map<String, Object>> feed = savedPage.stream()
-                .map(saved -> formatPostMap(saved.getPost(), user))
+        List<Post> savedPosts = savedPage.getContent().stream()
+                .map(SavedPost::getPost)
+                .filter(java.util.Objects::nonNull)
                 .collect(Collectors.toList());
+        List<Map<String, Object>> feed = formatPostList(savedPosts, user, null, null);
 
         Map<String, Object> response = new HashMap<>();
         response.put("content", feed);
@@ -903,10 +973,8 @@ public class FeedController {
                 }
             }
         }
-        List<Map<String, Object>> posts = matchedPosts.stream()
-                .limit(40)
-                .map(p -> formatPostMap(p, user))
-                .collect(Collectors.toList());
+        List<Post> limitedPosts = matchedPosts.stream().limit(40).collect(Collectors.toList());
+        List<Map<String, Object>> posts = formatPostList(limitedPosts, user, null, null);
 
         // 2. Search cross-college real users (strictly by realName/college/section — never match or expose secret ghostName)
         LinkedHashSet<User> matchedUsers = new LinkedHashSet<>();

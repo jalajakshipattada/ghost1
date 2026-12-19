@@ -21,6 +21,9 @@ public interface PostLikeRepository extends JpaRepository<PostLike, Long> {
     @Query("SELECT pl.post.id, COALESCE(SUM(COALESCE(pl.voteValue, 1)), 0) FROM PostLike pl WHERE pl.post.id IN :postIds GROUP BY pl.post.id")
     List<Object[]> getScoresByPostIds(@Param("postIds") List<Long> postIds);
 
+    @Query("SELECT pl.post.id, COALESCE(pl.voteValue, 1) FROM PostLike pl WHERE pl.user.id = :userId AND pl.post.id IN :postIds")
+    List<Object[]> findUserVotesByPostIds(@Param("userId") Long userId, @Param("postIds") List<Long> postIds);
+
     @org.springframework.data.jpa.repository.Modifying
     @org.springframework.transaction.annotation.Transactional
     @org.springframework.data.jpa.repository.Query("DELETE FROM PostLike pl WHERE pl.post.id = :postId")

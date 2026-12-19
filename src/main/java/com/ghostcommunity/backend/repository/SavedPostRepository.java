@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Optional;
 
 @Repository
@@ -18,6 +19,9 @@ public interface SavedPostRepository extends JpaRepository<SavedPost, Long> {
     boolean existsByUserIdAndPostId(Long userId, Long postId);
     Page<SavedPost> findByUserIdOrderByCreatedAtDesc(Long userId, Pageable pageable);
     long countByUserId(Long userId);
+
+    @Query("SELECT s.post.id FROM SavedPost s WHERE s.user.id = :userId AND s.post.id IN :postIds")
+    List<Long> findSavedPostIds(@Param("userId") Long userId, @Param("postIds") List<Long> postIds);
 
     @Modifying
     @Transactional

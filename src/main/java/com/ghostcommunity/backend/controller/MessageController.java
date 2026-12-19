@@ -48,7 +48,7 @@ public class MessageController {
     @PostMapping("/section/{sectionId}")
     public ResponseEntity<?> sendMessageToSection(
             @PathVariable Long sectionId,
-            @RequestBody java.util.Map<String, String> request) {
+            @RequestBody java.util.Map<String, Object> request) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
         User author = userRepository.findByIdWithSectionAndCollege(userDetails.getId()).orElseThrow();
@@ -58,20 +58,22 @@ public class MessageController {
             return ResponseEntity.status(403).body(new MessageResponse("Security Violation"));
         }
 
-        String content = request.get("content");
+        String content = extractString(request, "content");
         if (content == null || content.trim().isEmpty()) {
             return ResponseEntity.badRequest().body(new MessageResponse("Content cannot be empty"));
         }
-        String messageType = request.getOrDefault("messageType", "TEXT");
-        Long requestedReplyId = com.ghostcommunity.backend.service.ChatReplyHelper.parseReplyId(request.get("replyToMessageId"));
+        String rawType = extractString(request, "messageType");
+        String messageType = (rawType != null && !rawType.trim().isEmpty()) ? rawType : "TEXT";
+        boolean isForwarded = parseBooleanFlag(request != null ? request.get("isForwarded") : null);
+        Long requestedReplyId = com.ghostcommunity.backend.service.ChatReplyHelper.parseReplyId(extractString(request, "replyToMessageId"));
         var resolvedReply = com.ghostcommunity.backend.service.ChatReplyHelper.resolveSectionReply(
                 requestedReplyId != null ? messageRepository.findById(requestedReplyId) : java.util.Optional.empty(),
                 author.getCollege() != null ? author.getCollege().getId() : null,
                 sectionId,
                 requestedReplyId,
-                request.get("replyToSender"),
-                request.get("replyToPreview"),
-                request.get("replyToType")
+                extractString(request, "replyToSender"),
+                extractString(request, "replyToPreview"),
+                extractString(request, "replyToType")
         );
 
         Message message = Message.builder()
@@ -84,6 +86,7 @@ public class MessageController {
                 .replyToSender(resolvedReply.sender())
                 .replyToPreview(resolvedReply.preview())
                 .replyToType(resolvedReply.type())
+                .isForwarded(isForwarded)
                 .build();
 
         message = messageRepository.save(message);
@@ -143,6 +146,7 @@ public class MessageController {
                 .replyToSender(message.getReplyToSender())
                 .replyToPreview(message.getReplyToPreview())
                 .replyToType(message.getReplyToType())
+                .isForwarded(Boolean.TRUE.equals(message.getIsForwarded()))
                 .build();
 
         messagingTemplate.convertAndSend("/topic/section/" + sectionId, response);
@@ -250,7 +254,8 @@ public class MessageController {
                             .createdAt(m.getCreatedAt())
                             .reactions(reactionMap.getOrDefault(m.getId(), Collections.emptyMap()))
                             .isSeen(isMeMsg && maxOthers != null && maxOthers >= m.getId())
-                            .isMe(isMeMsg);
+                            .isMe(isMeMsg)
+                            .isForwarded(Boolean.TRUE.equals(m.getIsForwarded()));
                     com.ghostcommunity.backend.service.ChatReplyHelper.applySectionReplyToBuilder(builder, m, messagesById);
                     return builder.build();
                 })
@@ -445,6 +450,17 @@ public class MessageController {
         
         messageRepository.save(fakeMessage);
         return ResponseEntity.ok(new MessageResponse("Simulated message inserted. Watch your phone!"));
+    }
+
+    private static String extractString(Map<String, Object> map, String key) {
+        if (map == null) return null;
+        Object val = map.get(key);
+        return val != null ? val.toString() : null;
+    }
+
+    private static boolean parseBooleanFlag(Object val) {
+        if (val instanceof Boolean b) return b;
+        return val != null && "true".equalsIgnoreCase(val.toString().trim());
     }
 }
 

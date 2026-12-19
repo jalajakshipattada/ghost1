@@ -70,6 +70,7 @@ public class ChatController {
                 .replyToSender(resolvedReply.sender())
                 .replyToPreview(resolvedReply.preview())
                 .replyToType(resolvedReply.type())
+                .isForwarded(Boolean.TRUE.equals(chatMessage.getIsForwarded()))
                 .build();
         
         message = messageRepository.save(message);
@@ -114,6 +115,7 @@ public class ChatController {
                 .replyToSender(message.getReplyToSender())
                 .replyToPreview(message.getReplyToPreview())
                 .replyToType(message.getReplyToType())
+                .isForwarded(Boolean.TRUE.equals(message.getIsForwarded()))
                 .build();
 
         // 3. Broadcast out to all students currently looking at this section's chat room
@@ -160,6 +162,7 @@ public class ChatController {
                 .replyToSender(resolvedReply.sender())
                 .replyToPreview(resolvedReply.preview())
                 .replyToType(resolvedReply.type())
+                .isForwarded(Boolean.TRUE.equals(chatMessage.getIsForwarded()))
                 .build();
         
         message = messageRepository.save(message);
@@ -192,6 +195,7 @@ public class ChatController {
                 .replyToSender(message.getReplyToSender())
                 .replyToPreview(message.getReplyToPreview())
                 .replyToType(message.getReplyToType())
+                .isForwarded(Boolean.TRUE.equals(message.getIsForwarded()))
                 .build();
 
         // Broadcast to everyone in the author's college

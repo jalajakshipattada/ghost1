@@ -30,5 +30,6 @@ public class ChatResponsePayload {
     private String replyToSender;
     private String replyToPreview;
     private String replyToType;
+    private Boolean isForwarded;
 }
 

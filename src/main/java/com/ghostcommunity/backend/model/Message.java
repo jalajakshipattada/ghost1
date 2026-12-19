@@ -47,6 +47,10 @@ public class Message {
     @Column(name = "reply_to_type", length = 32)
     private String replyToType;
 
+    @Column(name = "is_forwarded")
+    @Builder.Default
+    private Boolean isForwarded = false;
+
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

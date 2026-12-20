@@ -4,11 +4,13 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Map;
 
 @Getter @Setter @Builder
 public class ChatResponsePayload {
+    private String action;
     private Long messageId;
     private Long senderId;
     private String content;
@@ -31,5 +33,14 @@ public class ChatResponsePayload {
     private String replyToPreview;
     private String replyToType;
     private Boolean isForwarded;
+
+    // Time Capsule metadata (content is masked server-side until unlockAt for non-senders)
+    private Boolean isCapsule;
+    private Boolean isLocked;
+    private Boolean capsuleLockedForOthers;
+    private Instant unlockAt;
+    private String capsuleTitle;
+    private String capsuleMediaType;
+    private Instant serverTime;
 }
 

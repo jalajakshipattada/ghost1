@@ -437,6 +437,105 @@ public class NotificationService {
         deliverToUsers(recipients, "SECTION_CHAT", title, body, String.valueOf(sectionId), "SECTION", ghost, data);
     }
 
+    /**
+     * Notifies all active members in the college/community when a Time Capsule is dropped or unlocked.
+     * Enforces Ghost-only identity (never leaks real names).
+     */
+    @Async
+    public void notifySectionCapsuleEvent(
+            Long collegeId,
+            Long sectionId,
+            String sectionName,
+            Long senderId,
+            String senderGhostName,
+            String capsuleMediaType,
+            String capsuleTitle,
+            java.time.Instant unlockAt,
+            boolean unlocked) {
+        if (sectionId == null || senderId == null) {
+            return;
+        }
+        List<User> recipients = collegeId != null
+                ? userRepository.findActiveCollegeRecipients(collegeId, senderId)
+                : userRepository.findActiveSectionRecipients(sectionId, senderId);
+        if (recipients == null || recipients.isEmpty()) {
+            return;
+        }
+        String sec = (sectionName != null && !sectionName.isBlank()) ? sectionName.trim() : "Section";
+        String ghost = (senderGhostName != null && !senderGhostName.isBlank()) ? senderGhostName.trim() : "Ghost";
+        String cleanHint = TimeCapsuleHelper.sanitizeTitle(capsuleTitle);
+        String noun = TimeCapsuleHelper.formatMediaNoun(capsuleMediaType);
+        String title = unlocked
+                ? ("\uD83D\uDD13 #" + sec + " • " + ghost + "'s Time Capsule unlocked!")
+                : ("\u23F3 #" + sec + " • " + ghost + " dropped a Time Capsule");
+        String body = unlocked
+                ? (cleanHint != null ? (noun + " • \"" + cleanHint + "\" is now open!") : (noun + " is now open! Tap to view."))
+                : TimeCapsuleHelper.formatCapsuleHintSnippet(capsuleMediaType, capsuleTitle, unlockAt);
+
+        Map<String, String> data = new HashMap<>();
+        data.put("type", "SECTION_CHAT");
+        data.put("targetId", String.valueOf(sectionId));
+        data.put("sectionName", sec);
+        data.put("senderName", ghost);
+        data.put("capsuleEvent", unlocked ? "UNLOCKED" : "DROPPED");
+
+        deliverToUsers(recipients, "SECTION_CHAT", title, body, String.valueOf(sectionId), "SECTION", ghost, data);
+    }
+
+    /**
+     * Notifies the Direct or Ghost DM partner when a Time Capsule is dropped or unlocked.
+     * In GHOST mode, senderDisplayName must strictly be the Ghost Name.
+     */
+    @Async
+    public void notifyDirectCapsuleEvent(
+            Long senderId,
+            Long receiverId,
+            String senderDisplayName,
+            String chatMode,
+            String capsuleMediaType,
+            String capsuleTitle,
+            java.time.Instant unlockAt,
+            boolean unlocked) {
+        if (senderId == null || receiverId == null || senderId.equals(receiverId)) {
+            return;
+        }
+        User receiver = userRepository.findById(receiverId).orElse(null);
+        if (receiver == null) {
+            return;
+        }
+        boolean isGhost = "GHOST".equalsIgnoreCase(chatMode);
+        String cleanMode = isGhost ? "GHOST" : "DIRECT";
+        String type = isGhost ? "GHOST_CHAT" : "DM";
+        String display = (senderDisplayName != null && !senderDisplayName.isBlank())
+                ? senderDisplayName.trim()
+                : (isGhost ? "Ghost" : "Student");
+        String noun = TimeCapsuleHelper.formatMediaNoun(capsuleMediaType);
+        String cleanHint = TimeCapsuleHelper.sanitizeTitle(capsuleTitle);
+
+        String title;
+        if (unlocked) {
+            title = isGhost
+                    ? ("\uD83D\uDD13 Ghost Time Capsule from " + display + " unlocked!")
+                    : ("\uD83D\uDD13 Time Capsule from " + display + " is now open!");
+        } else {
+            title = isGhost
+                    ? ("\u23F3 " + display + " sent you a Ghost Time Capsule")
+                    : ("\u23F3 " + display + " sent you a Time Capsule");
+        }
+        String body = unlocked
+                ? (cleanHint != null ? (noun + " • \"" + cleanHint + "\" is now open!") : (noun + " is now open! Tap to view."))
+                : TimeCapsuleHelper.formatCapsuleHintSnippet(capsuleMediaType, capsuleTitle, unlockAt);
+
+        Map<String, String> data = new HashMap<>();
+        data.put("type", type);
+        data.put("targetId", String.valueOf(senderId));
+        data.put("chatMode", cleanMode);
+        data.put("senderName", display);
+        data.put("capsuleEvent", unlocked ? "UNLOCKED" : "DROPPED");
+
+        deliverToUsers(List.of(receiver), type, title, body, String.valueOf(senderId), cleanMode, display, data);
+    }
+
     @Async
     public void notifyMessageReaction(
             String chatContext,
@@ -808,6 +907,7 @@ public class NotificationService {
         if ("IMAGE".equals(type)) return "your photo";
         if ("AUDIO".equals(type) || "VOICE".equals(type)) return "your voice note";
         if ("STICKER".equals(type)) return "your sticker";
+        if ("CAPSULE".equals(type)) return "your Time Capsule";
         if ("POST_SHARE".equals(type) || (content != null && content.contains("[POST_SHARE]"))) {
             return "your shared post";
         }
@@ -859,6 +959,7 @@ public class NotificationService {
         if ("VIDEO".equals(type)) return "\uD83C\uDFA5 Sent a video";
         if ("AUDIO".equals(type) || "VOICE".equals(type)) return "\uD83C\uDFA4 Sent a voice message";
         if ("STICKER".equals(type)) return "\uD83E\uDE75 Sent a sticker";
+        if ("CAPSULE".equals(type)) return "\u23F3 Sent a Time Capsule";
         if ("POST_SHARE".equals(type) || (content != null && content.contains("[POST_SHARE]"))) {
             return "\uD83D\uDD01 Shared a post";
         }
@@ -873,6 +974,7 @@ public class NotificationService {
         if ("VIDEO".equals(type)) return "Tap to view your video";
         if ("AUDIO".equals(type) || "VOICE".equals(type)) return "Tap to listen to your voice note";
         if ("STICKER".equals(type)) return "Tap to view your sticker";
+        if ("CAPSULE".equals(type)) return "Tap to view your Time Capsule";
         if ("POST_SHARE".equals(type) || (content != null && content.contains("[POST_SHARE]"))) {
             return "Tap to view your shared post";
         }

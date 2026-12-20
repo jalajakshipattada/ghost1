@@ -2,6 +2,7 @@ package com.ghostcommunity.backend.model;
 
 import jakarta.persistence.*;
 import lombok.*;
+import java.time.Instant;
 import java.time.LocalDateTime;
 
 @Entity
@@ -55,6 +56,15 @@ public class DirectMessage {
 
     @Column(name = "reply_to_type", length = 32)
     private String replyToType;
+
+    @Column(name = "unlock_at")
+    private Instant unlockAt;
+
+    @Column(name = "capsule_title", length = 160)
+    private String capsuleTitle;
+
+    @Column(name = "capsule_unlocked_notified")
+    private Boolean capsuleUnlockedNotified;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

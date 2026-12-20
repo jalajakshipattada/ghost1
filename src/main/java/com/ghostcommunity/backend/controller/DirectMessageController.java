@@ -7,6 +7,8 @@ import com.ghostcommunity.backend.repository.DirectMessageRepository;
 import com.ghostcommunity.backend.repository.UserRepository;
 import com.ghostcommunity.backend.security.UserDetailsImpl;
 import com.ghostcommunity.backend.service.ChatReplyHelper;
+import com.ghostcommunity.backend.service.TimeCapsuleHelper;
+import java.time.Instant;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
@@ -172,6 +174,14 @@ public class DirectMessageController {
 
             long unread = dmRepository.countUnreadMessagesFromPartner(myId, partnerId, mode);
 
+            boolean isLockedForMe = TimeCapsuleHelper.isLockedForViewer(
+                    m.getUnlockAt(),
+                    m.getSender() != null ? m.getSender().getId() : null,
+                    myId,
+                    Instant.now());
+            String previewContent = isLockedForMe ? "\u23F3 Time Capsule" : m.getContent();
+            String previewType = isLockedForMe ? TimeCapsuleHelper.CAPSULE_TYPE : m.getMessageType();
+
             inbox.add(new InboxDto(
                     partner.getId(),
                     partner.getGhostName(),
@@ -179,8 +189,8 @@ public class DirectMessageController {
                     isGhostMode ? "" : profilePic,
                     partner.getPrimarySection() != null ? partner.getPrimarySection().getName() : "",
                     partner.getGender(),
-                    m.getContent(),
-                    m.getMessageType(),
+                    previewContent,
+                    previewType,
                     m.getCreatedAt(),
                     m.getChatMode(),
                     unread,
@@ -216,25 +226,31 @@ public class DirectMessageController {
             }
         }
 
+        Instant now = Instant.now();
         List<ChatResponsePayload> payloads = history.stream().map(m -> {
             boolean isGhost = "GHOST".equalsIgnoreCase(m.getChatMode()) || "GHOST".equalsIgnoreCase(mode);
             User sender = m.getSender();
-            String realName = (sender.getRealName() != null && !sender.getRealName().isBlank() && !sender.getRealName().equalsIgnoreCase("Student"))
-                    ? sender.getRealName()
-                    : sender.getGhostName();
-            String displayName = isGhost ? sender.getGhostName() : realName;
+            String displayName = ChatReplyHelper.resolveDmDisplayName(sender, isGhost);
             ChatResponsePayload.ChatResponsePayloadBuilder builder = ChatResponsePayload.builder()
                     .messageId(m.getId())
                     .senderId(sender.getId())
-                    .content(m.getContent())
-                    .messageType(m.getMessageType())
                     .ghostName(displayName)
                     .primarySection(sender.getPrimarySection() != null ? sender.getPrimarySection().getName() : "")
                     .gender(sender.getGender())
                     .reactions(aggregateEmojiCounts(parseUserReactions(m.getReactionsJson())))
                     .createdAt(m.getCreatedAt())
                     .isSeen(Boolean.TRUE.equals(m.getIsRead()))
+                    .isMe(sender.getId().equals(myId))
                     .chatMode(isGhost ? "GHOST" : "DIRECT");
+            TimeCapsuleHelper.applyCapsuleToBuilder(
+                    builder,
+                    m.getUnlockAt(),
+                    m.getCapsuleTitle(),
+                    m.getContent(),
+                    m.getMessageType(),
+                    sender.getId(),
+                    myId,
+                    now);
             com.ghostcommunity.backend.service.ChatReplyHelper.applyDirectReplyToBuilder(builder, m, isGhost, historyById);
             return builder.build();
         }).toList();
@@ -268,6 +284,15 @@ public class DirectMessageController {
                 request.get("replyToType")
         );
 
+        Instant unlockAt;
+        String capsuleTitle;
+        try {
+            unlockAt = TimeCapsuleHelper.parseAndValidateUnlockAt(request.get("unlockAt"));
+            capsuleTitle = TimeCapsuleHelper.sanitizeTitle(request.get("capsuleTitle"));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+
         DirectMessage dm = DirectMessage.builder()
                 .sender(sender)
                 .receiver(receiver)
@@ -278,48 +303,170 @@ public class DirectMessageController {
                 .replyToSender(resolvedReply.sender())
                 .replyToPreview(resolvedReply.preview())
                 .replyToType(resolvedReply.type())
+                .unlockAt(unlockAt)
+                .capsuleTitle(capsuleTitle)
+                .capsuleUnlockedNotified(unlockAt != null ? Boolean.FALSE : null)
                 .build();
 
         dmRepository.save(dm);
 
-        String senderDisplayName = isGhost
-                ? sender.getGhostName()
-                : (sender.getRealName() != null && !sender.getRealName().isBlank() && !sender.getRealName().equalsIgnoreCase("Student")
-                        ? sender.getRealName()
-                        : sender.getGhostName());
+        String senderDisplayName = ChatReplyHelper.resolveDmDisplayName(sender, isGhost);
+        Instant now = Instant.now();
+        String secName = sender.getPrimarySection() != null ? sender.getPrimarySection().getName() : "";
 
-        ChatResponsePayload payload = ChatResponsePayload.builder()
-                .messageId(dm.getId())
-                .senderId(sender.getId())
-                .content(dm.getContent())
-                .messageType(dm.getMessageType())
-                .ghostName(senderDisplayName)
-                .primarySection(sender.getPrimarySection() != null ? sender.getPrimarySection().getName() : "")
-                .gender(sender.getGender())
-                .createdAt(dm.getCreatedAt())
-                .isSeen(false)
-                .chatMode(cleanMode)
-                .replyToMessageId(dm.getReplyToMessageId())
-                .replyToSender(dm.getReplyToSender())
-                .replyToPreview(dm.getReplyToPreview())
-                .replyToType(dm.getReplyToType())
-                .build();
-
-        // Broadcast to both users' personal topics
-        messagingTemplate.convertAndSend("/topic/user/" + receiver.getId(), payload);
-        messagingTemplate.convertAndSend("/topic/user/" + sender.getId(), payload);
-
-        if (notificationService != null && !receiver.getId().equals(sender.getId())) {
-            notificationService.notifyDirectMessage(
+        ChatResponsePayload senderPayload;
+        if (dm.getUnlockAt() != null) {
+            ChatResponsePayload.ChatResponsePayloadBuilder receiverBuilder = ChatResponsePayload.builder()
+                    .messageId(dm.getId())
+                    .senderId(sender.getId())
+                    .ghostName(senderDisplayName)
+                    .primarySection(secName)
+                    .gender(sender.getGender())
+                    .createdAt(dm.getCreatedAt())
+                    .isSeen(false)
+                    .chatMode(cleanMode)
+                    .replyToMessageId(dm.getReplyToMessageId())
+                    .replyToSender(dm.getReplyToSender())
+                    .replyToPreview(dm.getReplyToPreview())
+                    .replyToType(dm.getReplyToType());
+            TimeCapsuleHelper.applyCapsuleToBuilder(
+                    receiverBuilder,
+                    dm.getUnlockAt(),
+                    dm.getCapsuleTitle(),
+                    dm.getContent(),
+                    dm.getMessageType(),
                     sender.getId(),
                     receiver.getId(),
-                    senderDisplayName,
-                    cleanMode,
+                    now);
+            ChatResponsePayload receiverPayload = receiverBuilder.build();
+
+            ChatResponsePayload.ChatResponsePayloadBuilder senderBuilder = ChatResponsePayload.builder()
+                    .messageId(dm.getId())
+                    .senderId(sender.getId())
+                    .ghostName(senderDisplayName)
+                    .primarySection(secName)
+                    .gender(sender.getGender())
+                    .createdAt(dm.getCreatedAt())
+                    .isSeen(false)
+                    .isMe(true)
+                    .chatMode(cleanMode)
+                    .replyToMessageId(dm.getReplyToMessageId())
+                    .replyToSender(dm.getReplyToSender())
+                    .replyToPreview(dm.getReplyToPreview())
+                    .replyToType(dm.getReplyToType());
+            TimeCapsuleHelper.applyCapsuleToBuilder(
+                    senderBuilder,
+                    dm.getUnlockAt(),
+                    dm.getCapsuleTitle(),
                     dm.getContent(),
-                    dm.getMessageType());
+                    dm.getMessageType(),
+                    sender.getId(),
+                    sender.getId(),
+                    now);
+            senderPayload = senderBuilder.build();
+
+            // Broadcast to each user's topic with viewer-specific capsule visibility (locked for receiver, visible for sender)
+            messagingTemplate.convertAndSend("/topic/user/" + receiver.getId(), receiverPayload);
+            if (!sender.getId().equals(receiver.getId())) {
+                messagingTemplate.convertAndSend("/topic/user/" + sender.getId(), senderPayload);
+            }
+        } else {
+            senderPayload = ChatResponsePayload.builder()
+                    .messageId(dm.getId())
+                    .senderId(sender.getId())
+                    .content(dm.getContent())
+                    .messageType(dm.getMessageType())
+                    .ghostName(senderDisplayName)
+                    .primarySection(secName)
+                    .gender(sender.getGender())
+                    .createdAt(dm.getCreatedAt())
+                    .isSeen(false)
+                    .chatMode(cleanMode)
+                    .replyToMessageId(dm.getReplyToMessageId())
+                    .replyToSender(dm.getReplyToSender())
+                    .replyToPreview(dm.getReplyToPreview())
+                    .replyToType(dm.getReplyToType())
+                    .build();
+            messagingTemplate.convertAndSend("/topic/user/" + receiver.getId(), senderPayload);
+            messagingTemplate.convertAndSend("/topic/user/" + sender.getId(), senderPayload);
         }
 
-        return ResponseEntity.ok(payload);
+        if (notificationService != null && !receiver.getId().equals(sender.getId())) {
+            if (dm.getUnlockAt() != null) {
+                notificationService.notifyDirectCapsuleEvent(
+                        sender.getId(),
+                        receiver.getId(),
+                        senderDisplayName,
+                        cleanMode,
+                        dm.getMessageType(),
+                        dm.getCapsuleTitle(),
+                        dm.getUnlockAt(),
+                        false);
+            } else {
+                notificationService.notifyDirectMessage(
+                        sender.getId(),
+                        receiver.getId(),
+                        senderDisplayName,
+                        cleanMode,
+                        dm.getContent(),
+                        dm.getMessageType());
+            }
+        }
+
+        return ResponseEntity.ok(senderPayload);
+    }
+
+    // GET /api/dm/capsule/{messageId}/reveal
+    @GetMapping("/capsule/{messageId}/reveal")
+    public ResponseEntity<?> revealDirectCapsule(@PathVariable Long messageId) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        Long myId = userDetails.getId();
+
+        DirectMessage dm = dmRepository.findById(messageId).orElse(null);
+        if (dm == null || dm.getSender() == null || dm.getReceiver() == null) {
+            return ResponseEntity.notFound().build();
+        }
+        boolean isParticipant = dm.getSender().getId().equals(myId) || dm.getReceiver().getId().equals(myId);
+        if (!isParticipant) {
+            return ResponseEntity.status(403).body(Map.of("message", "Forbidden"));
+        }
+
+        Instant now = Instant.now();
+        if (TimeCapsuleHelper.isLockedForViewer(dm.getUnlockAt(), dm.getSender().getId(), myId, now)) {
+            return ResponseEntity.status(425).body(Map.of(
+                    "locked", true,
+                    "unlockAt", dm.getUnlockAt().toString(),
+                    "serverTime", now.toString()
+            ));
+        }
+
+        boolean isGhost = "GHOST".equalsIgnoreCase(dm.getChatMode());
+        User sender = dm.getSender();
+        String displayName = ChatReplyHelper.resolveDmDisplayName(sender, isGhost);
+        ChatResponsePayload.ChatResponsePayloadBuilder builder = ChatResponsePayload.builder()
+                .action("CAPSULE_UNLOCK")
+                .messageId(dm.getId())
+                .senderId(sender.getId())
+                .ghostName(displayName)
+                .primarySection(sender.getPrimarySection() != null ? sender.getPrimarySection().getName() : "")
+                .gender(sender.getGender())
+                .reactions(aggregateEmojiCounts(parseUserReactions(dm.getReactionsJson())))
+                .createdAt(dm.getCreatedAt())
+                .isSeen(Boolean.TRUE.equals(dm.getIsRead()))
+                .isMe(sender.getId().equals(myId))
+                .chatMode(isGhost ? "GHOST" : "DIRECT");
+        TimeCapsuleHelper.applyCapsuleToBuilder(
+                builder,
+                dm.getUnlockAt(),
+                dm.getCapsuleTitle(),
+                dm.getContent(),
+                dm.getMessageType(),
+                sender.getId(),
+                myId,
+                now);
+        com.ghostcommunity.backend.service.ChatReplyHelper.applyDirectReplyToBuilder(builder, dm, isGhost, Collections.emptyMap());
+        return ResponseEntity.ok(builder.build());
     }
 
     // POST /api/dm/{userId}/accept-reveal
@@ -572,14 +719,15 @@ public class DirectMessageController {
                             ? user.getRealName()
                             : user.getGhostName());
 
+            boolean isLockedCapsule = TimeCapsuleHelper.isLockedForAll(dm.getUnlockAt(), Instant.now());
             notificationService.notifyMessageReaction(
                     cleanMode,
                     dm.getSender().getId(),
                     user.getId(),
                     reactorName,
                     emoji,
-                    dm.getContent(),
-                    dm.getMessageType(),
+                    isLockedCapsule ? null : dm.getContent(),
+                    isLockedCapsule ? TimeCapsuleHelper.CAPSULE_TYPE : dm.getMessageType(),
                     user.getId(),
                     null);
         }

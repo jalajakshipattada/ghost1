@@ -12,4 +12,6 @@ public class ChatMessagePayload {
     private String replyToPreview;
     private String replyToType;
     private Boolean isForwarded;
+    private String unlockAt;
+    private String capsuleTitle;
 }

@@ -8,6 +8,8 @@ import com.ghostcommunity.backend.repository.MessageReactionRepository;
 import com.ghostcommunity.backend.repository.MessageRepository;
 import com.ghostcommunity.backend.repository.UserRepository;
 import com.ghostcommunity.backend.security.UserDetailsImpl;
+import com.ghostcommunity.backend.service.TimeCapsuleHelper;
+import java.time.Instant;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -82,14 +84,15 @@ public class ReactionController {
             String reactorGhost = (user.getGhostName() != null && !user.getGhostName().isBlank())
                     ? user.getGhostName()
                     : "Ghost";
+            boolean isLockedCapsule = TimeCapsuleHelper.isLockedForAll(message.getUnlockAt(), Instant.now());
             notificationService.notifyMessageReaction(
                     "COMMUNITY",
                     message.getAuthor().getId(),
                     user.getId(),
                     reactorGhost,
                     emoji,
-                    message.getContent(),
-                    message.getMessageType(),
+                    isLockedCapsule ? null : message.getContent(),
+                    isLockedCapsule ? TimeCapsuleHelper.CAPSULE_TYPE : message.getMessageType(),
                     secId,
                     secName);
         }

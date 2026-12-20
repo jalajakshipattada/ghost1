@@ -53,11 +53,13 @@ public final class ChatReplyHelper {
             if (sameCollege && sameSection) {
                 User targetAuthor = target.getAuthor();
                 String senderName = resolveSectionSenderName(targetAuthor);
-                String msgType = normalizeType(target.getMessageType());
+                boolean locked = TimeCapsuleHelper.isLockedForAll(target.getUnlockAt(), java.time.Instant.now());
+                String msgType = locked ? TimeCapsuleHelper.CAPSULE_TYPE : normalizeType(target.getMessageType());
+                String preview = locked ? "\u23F3 Time Capsule" : formatPreview(target.getContent(), msgType);
                 return new ResolvedReply(
                         target.getId(),
                         truncate(senderName, 120),
-                        formatPreview(target.getContent(), msgType),
+                        preview,
                         msgType
                 );
             }
@@ -83,11 +85,13 @@ public final class ChatReplyHelper {
                     && ((sId.equals(userIdA) && rId.equals(userIdB)) || (sId.equals(userIdB) && rId.equals(userIdA)));
             if (belongsToPair) {
                 String senderName = resolveDmDisplayName(target.getSender(), isGhostMode);
-                String msgType = normalizeType(target.getMessageType());
+                boolean locked = TimeCapsuleHelper.isLockedForAll(target.getUnlockAt(), java.time.Instant.now());
+                String msgType = locked ? TimeCapsuleHelper.CAPSULE_TYPE : normalizeType(target.getMessageType());
+                String preview = locked ? "\u23F3 Time Capsule" : formatPreview(target.getContent(), msgType);
                 return new ResolvedReply(
                         target.getId(),
                         truncate(senderName, 120),
-                        formatPreview(target.getContent(), msgType),
+                        preview,
                         msgType
                 );
             }
@@ -133,8 +137,9 @@ public final class ChatReplyHelper {
             Message original = byId.get(message.getReplyToMessageId());
             if (original != null) {
                 sender = resolveSectionSenderName(original.getAuthor());
-                type = normalizeType(original.getMessageType());
-                preview = formatPreview(original.getContent(), type);
+                boolean locked = TimeCapsuleHelper.isLockedForAll(original.getUnlockAt(), java.time.Instant.now());
+                type = locked ? TimeCapsuleHelper.CAPSULE_TYPE : normalizeType(original.getMessageType());
+                preview = locked ? "\u23F3 Time Capsule" : formatPreview(original.getContent(), type);
             }
         }
         builder.replyToMessageId(message.getReplyToMessageId())
@@ -159,8 +164,9 @@ public final class ChatReplyHelper {
             DirectMessage original = byId.get(dm.getReplyToMessageId());
             if (original != null) {
                 sender = resolveDmDisplayName(original.getSender(), isGhostMode);
-                type = normalizeType(original.getMessageType());
-                preview = formatPreview(original.getContent(), type);
+                boolean locked = TimeCapsuleHelper.isLockedForAll(original.getUnlockAt(), java.time.Instant.now());
+                type = locked ? TimeCapsuleHelper.CAPSULE_TYPE : normalizeType(original.getMessageType());
+                preview = locked ? "\u23F3 Time Capsule" : formatPreview(original.getContent(), type);
             }
         }
         builder.replyToMessageId(dm.getReplyToMessageId())
@@ -175,6 +181,7 @@ public final class ChatReplyHelper {
         if ("VIDEO".equals(type)) return "\uD83C\uDFA5 Video";
         if ("AUDIO".equals(type) || "VOICE".equals(type)) return "\uD83C\uDFA4 Voice note";
         if ("STICKER".equals(type)) return "\uD83E\uDE75 Sticker";
+        if ("CAPSULE".equals(type)) return "\u23F3 Time Capsule";
         if ("POST_SHARE".equals(type) || (content != null && content.contains("[POST_SHARE]"))) {
             return "\uD83D\uDD01 Shared post";
         }

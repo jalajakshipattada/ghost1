@@ -2,6 +2,7 @@ package com.ghostcommunity.backend.model;
 
 import jakarta.persistence.*;
 import lombok.*;
+import java.time.Instant;
 import java.time.LocalDateTime;
 
 @Entity
@@ -50,6 +51,15 @@ public class Message {
     @Column(name = "is_forwarded")
     @Builder.Default
     private Boolean isForwarded = false;
+
+    @Column(name = "unlock_at")
+    private Instant unlockAt;
+
+    @Column(name = "capsule_title", length = 160)
+    private String capsuleTitle;
+
+    @Column(name = "capsule_unlocked_notified")
+    private Boolean capsuleUnlockedNotified;
 
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;

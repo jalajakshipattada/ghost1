@@ -12,6 +12,8 @@ import com.ghostcommunity.backend.repository.SectionRepository;
 import com.ghostcommunity.backend.repository.UserRepository;
 import com.ghostcommunity.backend.security.UserDetailsImpl;
 import com.ghostcommunity.backend.service.ChatReplyHelper;
+import com.ghostcommunity.backend.service.TimeCapsuleHelper;
+import java.time.Instant;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
@@ -59,6 +61,17 @@ public class ChatController {
                 chatMessage.getReplyToType()
         );
 
+        Instant unlockAt = null;
+        String capsuleTitle = null;
+        if (chatMessage.getUnlockAt() != null && !chatMessage.getUnlockAt().isBlank()) {
+            try {
+                unlockAt = TimeCapsuleHelper.parseAndValidateUnlockAt(chatMessage.getUnlockAt());
+                capsuleTitle = TimeCapsuleHelper.sanitizeTitle(chatMessage.getCapsuleTitle());
+            } catch (IllegalArgumentException e) {
+                throw new RuntimeException(e.getMessage());
+            }
+        }
+
         // 1. Save to Database securely
         Message message = Message.builder()
                 .author(author)
@@ -71,6 +84,9 @@ public class ChatController {
                 .replyToPreview(resolvedReply.preview())
                 .replyToType(resolvedReply.type())
                 .isForwarded(Boolean.TRUE.equals(chatMessage.getIsForwarded()))
+                .unlockAt(unlockAt)
+                .capsuleTitle(capsuleTitle)
+                .capsuleUnlockedNotified(unlockAt != null ? Boolean.FALSE : null)
                 .build();
         
         message = messageRepository.save(message);
@@ -100,36 +116,59 @@ public class ChatController {
             log.error("Failed to advance section message count: {}", e.getMessage());
         }
 
-        // 2. Build the PUBLIC response (Strips Real Name, sends ONLY Ghost Name + Primary Section)
-        ChatResponsePayload response = ChatResponsePayload.builder()
+        String ghostName = ChatReplyHelper.resolveSectionSenderName(author);
+        Instant now = Instant.now();
+
+        // 2. Build the PUBLIC response (Strips Real Name & masks locked capsules for shared broadcast)
+        ChatResponsePayload.ChatResponsePayloadBuilder builder = ChatResponsePayload.builder()
                 .messageId(message.getId())
                 .senderId(author.getId())
-                .content(message.getContent())
-                .messageType(message.getMessageType())
-                .ghostName(author.getGhostName())
-                .primarySection(author.getPrimarySection().getName())
-                .gender(author.getGender()) 
+                .ghostName(ghostName)
+                .primarySection(author.getPrimarySection() != null ? author.getPrimarySection().getName() : "")
+                .gender(author.getGender())
                 .createdAt(message.getCreatedAt())
                 .isSeen(false)
                 .replyToMessageId(message.getReplyToMessageId())
                 .replyToSender(message.getReplyToSender())
                 .replyToPreview(message.getReplyToPreview())
                 .replyToType(message.getReplyToType())
-                .isForwarded(Boolean.TRUE.equals(message.getIsForwarded()))
-                .build();
+                .isForwarded(Boolean.TRUE.equals(message.getIsForwarded()));
+        TimeCapsuleHelper.applyCapsuleToBuilder(
+                builder,
+                message.getUnlockAt(),
+                message.getCapsuleTitle(),
+                message.getContent(),
+                message.getMessageType(),
+                author.getId(),
+                null,
+                now);
+        ChatResponsePayload response = builder.build();
 
         // 3. Broadcast out to all students currently looking at this section's chat room
         messagingTemplate.convertAndSend("/topic/section/" + sectionId, response);
 
         if (notificationService != null) {
-            notificationService.notifySectionChatMessage(
-                    destinationSection.getCollege() != null ? destinationSection.getCollege().getId() : null,
-                    destinationSection.getId(),
-                    destinationSection.getName(),
-                    author.getId(),
-                    author.getGhostName(),
-                    message.getContent(),
-                    message.getMessageType());
+            if (message.getUnlockAt() != null) {
+                notificationService.notifySectionCapsuleEvent(
+                        destinationSection.getCollege() != null ? destinationSection.getCollege().getId() : null,
+                        destinationSection.getId(),
+                        destinationSection.getName(),
+                        author.getId(),
+                        ghostName,
+                        message.getMessageType(),
+                        message.getCapsuleTitle(),
+                        message.getUnlockAt(),
+                        false);
+            } else {
+                notificationService.notifySectionChatMessage(
+                        destinationSection.getCollege() != null ? destinationSection.getCollege().getId() : null,
+                        destinationSection.getId(),
+                        destinationSection.getName(),
+                        author.getId(),
+                        ghostName,
+                        message.getContent(),
+                        message.getMessageType());
+            }
         }
     }
 

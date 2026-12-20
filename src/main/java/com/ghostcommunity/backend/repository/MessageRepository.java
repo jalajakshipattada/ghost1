@@ -38,4 +38,7 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
     @org.springframework.transaction.annotation.Transactional
     @org.springframework.data.jpa.repository.Query("DELETE FROM Message m WHERE m.college.id = :collegeId")
     void deleteByCollegeId(@org.springframework.data.repository.query.Param("collegeId") Long collegeId);
+
+    @org.springframework.data.jpa.repository.Query("SELECT m FROM Message m LEFT JOIN FETCH m.author LEFT JOIN FETCH m.destinationSection LEFT JOIN FETCH m.college WHERE m.unlockAt IS NOT NULL AND m.unlockAt <= :now AND (m.capsuleUnlockedNotified = false OR m.capsuleUnlockedNotified IS NULL)")
+    List<Message> findDueCapsules(@org.springframework.data.repository.query.Param("now") java.time.Instant now);
 }

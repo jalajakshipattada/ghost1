@@ -10,6 +10,8 @@ import com.ghostcommunity.backend.repository.MessageRepository;
 import com.ghostcommunity.backend.repository.SectionRepository;
 import com.ghostcommunity.backend.repository.UserRepository;
 import com.ghostcommunity.backend.security.UserDetailsImpl;
+import com.ghostcommunity.backend.service.TimeCapsuleHelper;
+import java.time.Instant;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -65,6 +67,14 @@ public class MessageController {
         String rawType = extractString(request, "messageType");
         String messageType = (rawType != null && !rawType.trim().isEmpty()) ? rawType : "TEXT";
         boolean isForwarded = parseBooleanFlag(request != null ? request.get("isForwarded") : null);
+        Instant unlockAt;
+        String capsuleTitle;
+        try {
+            unlockAt = TimeCapsuleHelper.parseAndValidateUnlockAt(extractString(request, "unlockAt"));
+            capsuleTitle = TimeCapsuleHelper.sanitizeTitle(extractString(request, "capsuleTitle"));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(new MessageResponse(e.getMessage()));
+        }
         Long requestedReplyId = com.ghostcommunity.backend.service.ChatReplyHelper.parseReplyId(extractString(request, "replyToMessageId"));
         var resolvedReply = com.ghostcommunity.backend.service.ChatReplyHelper.resolveSectionReply(
                 requestedReplyId != null ? messageRepository.findById(requestedReplyId) : java.util.Optional.empty(),
@@ -87,6 +97,9 @@ public class MessageController {
                 .replyToPreview(resolvedReply.preview())
                 .replyToType(resolvedReply.type())
                 .isForwarded(isForwarded)
+                .unlockAt(unlockAt)
+                .capsuleTitle(capsuleTitle)
+                .capsuleUnlockedNotified(unlockAt != null ? Boolean.FALSE : null)
                 .build();
 
         message = messageRepository.save(message);
@@ -106,8 +119,9 @@ public class MessageController {
         author.setWarPoints(author.getWarPoints() + 10);
         userRepository.save(author);
 
-        String broadcastGhost = author.getGhostName() != null ? author.getGhostName() : "Ghost";
-        if ("POST_SHARE".equals(message.getMessageType()) || (message.getContent() != null && message.getContent().contains("[POST_SHARE]"))) {
+        boolean isCapsule = message.getUnlockAt() != null;
+        String broadcastGhost = com.ghostcommunity.backend.service.ChatReplyHelper.resolveSectionSenderName(author);
+        if (!isCapsule && ("POST_SHARE".equals(message.getMessageType()) || (message.getContent() != null && message.getContent().contains("[POST_SHARE]")))) {
             if (message.getContent() != null && message.getContent().contains("\"sharedByName\":\"")) {
                 int s = message.getContent().indexOf("\"sharedByName\":\"") + 16;
                 int e = message.getContent().indexOf("\"", s);
@@ -132,34 +146,103 @@ public class MessageController {
             }
         }
 
-        ChatResponsePayload response = ChatResponsePayload.builder()
-                .messageId(message.getId())
-                .senderId(author.getId())
-                .content(message.getContent())
-                .messageType(message.getMessageType())
-                .ghostName(broadcastGhost)
-                .primarySection(author.getPrimarySection() != null ? author.getPrimarySection().getName() : "")
-                .gender(author.getGender())
-                .createdAt(message.getCreatedAt())
-                .isSeen(false)
-                .replyToMessageId(message.getReplyToMessageId())
-                .replyToSender(message.getReplyToSender())
-                .replyToPreview(message.getReplyToPreview())
-                .replyToType(message.getReplyToType())
-                .isForwarded(Boolean.TRUE.equals(message.getIsForwarded()))
-                .build();
+        Instant now = Instant.now();
+        String secName = author.getPrimarySection() != null ? author.getPrimarySection().getName() : "";
 
-        messagingTemplate.convertAndSend("/topic/section/" + sectionId, response);
+        ChatResponsePayload response;
+        if (isCapsule) {
+            // Shared WebSocket broadcast MUST stay locked for non-senders if unlockAt is in the future
+            ChatResponsePayload.ChatResponsePayloadBuilder wsBuilder = ChatResponsePayload.builder()
+                    .messageId(message.getId())
+                    .senderId(author.getId())
+                    .ghostName(broadcastGhost)
+                    .primarySection(secName)
+                    .gender(author.getGender())
+                    .createdAt(message.getCreatedAt())
+                    .isSeen(false)
+                    .replyToMessageId(message.getReplyToMessageId())
+                    .replyToSender(message.getReplyToSender())
+                    .replyToPreview(message.getReplyToPreview())
+                    .replyToType(message.getReplyToType())
+                    .isForwarded(Boolean.TRUE.equals(message.getIsForwarded()));
+            TimeCapsuleHelper.applyCapsuleToBuilder(
+                    wsBuilder,
+                    message.getUnlockAt(),
+                    message.getCapsuleTitle(),
+                    message.getContent(),
+                    message.getMessageType(),
+                    author.getId(),
+                    null,
+                    now);
+            messagingTemplate.convertAndSend("/topic/section/" + sectionId, wsBuilder.build());
+
+            // HTTP response goes ONLY to the authenticated sender, who can view their own capsule immediately
+            ChatResponsePayload.ChatResponsePayloadBuilder senderBuilder = ChatResponsePayload.builder()
+                    .messageId(message.getId())
+                    .senderId(author.getId())
+                    .ghostName(broadcastGhost)
+                    .primarySection(secName)
+                    .gender(author.getGender())
+                    .createdAt(message.getCreatedAt())
+                    .isSeen(false)
+                    .isMe(true)
+                    .replyToMessageId(message.getReplyToMessageId())
+                    .replyToSender(message.getReplyToSender())
+                    .replyToPreview(message.getReplyToPreview())
+                    .replyToType(message.getReplyToType())
+                    .isForwarded(Boolean.TRUE.equals(message.getIsForwarded()));
+            TimeCapsuleHelper.applyCapsuleToBuilder(
+                    senderBuilder,
+                    message.getUnlockAt(),
+                    message.getCapsuleTitle(),
+                    message.getContent(),
+                    message.getMessageType(),
+                    author.getId(),
+                    author.getId(),
+                    now);
+            response = senderBuilder.build();
+        } else {
+            response = ChatResponsePayload.builder()
+                    .messageId(message.getId())
+                    .senderId(author.getId())
+                    .content(message.getContent())
+                    .messageType(message.getMessageType())
+                    .ghostName(broadcastGhost)
+                    .primarySection(secName)
+                    .gender(author.getGender())
+                    .createdAt(message.getCreatedAt())
+                    .isSeen(false)
+                    .replyToMessageId(message.getReplyToMessageId())
+                    .replyToSender(message.getReplyToSender())
+                    .replyToPreview(message.getReplyToPreview())
+                    .replyToType(message.getReplyToType())
+                    .isForwarded(Boolean.TRUE.equals(message.getIsForwarded()))
+                    .build();
+            messagingTemplate.convertAndSend("/topic/section/" + sectionId, response);
+        }
 
         if (notificationService != null) {
-            notificationService.notifySectionChatMessage(
-                    destinationSection.getCollege() != null ? destinationSection.getCollege().getId() : null,
-                    destinationSection.getId(),
-                    destinationSection.getName(),
-                    author.getId(),
-                    broadcastGhost,
-                    message.getContent(),
-                    message.getMessageType());
+            if (isCapsule) {
+                notificationService.notifySectionCapsuleEvent(
+                        destinationSection.getCollege() != null ? destinationSection.getCollege().getId() : null,
+                        destinationSection.getId(),
+                        destinationSection.getName(),
+                        author.getId(),
+                        broadcastGhost,
+                        message.getMessageType(),
+                        message.getCapsuleTitle(),
+                        message.getUnlockAt(),
+                        false);
+            } else {
+                notificationService.notifySectionChatMessage(
+                        destinationSection.getCollege() != null ? destinationSection.getCollege().getId() : null,
+                        destinationSection.getId(),
+                        destinationSection.getName(),
+                        author.getId(),
+                        broadcastGhost,
+                        message.getContent(),
+                        message.getMessageType());
+            }
         }
 
         return ResponseEntity.ok(response);
@@ -245,8 +328,6 @@ public class MessageController {
                     ChatResponsePayload.ChatResponsePayloadBuilder builder = ChatResponsePayload.builder()
                             .messageId(m.getId())
                             .senderId(m.getAuthor().getId())
-                            .content(m.getContent())
-                            .messageType(m.getMessageType())
                             .ghostName(ghost)
                             .primarySection(secName)
                             .gender(isAuthorAdmin ? null : m.getAuthor().getGender())
@@ -256,6 +337,15 @@ public class MessageController {
                             .isSeen(isMeMsg && maxOthers != null && maxOthers >= m.getId())
                             .isMe(isMeMsg)
                             .isForwarded(Boolean.TRUE.equals(m.getIsForwarded()));
+                    TimeCapsuleHelper.applyCapsuleToBuilder(
+                            builder,
+                            m.getUnlockAt(),
+                            m.getCapsuleTitle(),
+                            m.getContent(),
+                            m.getMessageType(),
+                            m.getAuthor().getId(),
+                            currentUser.getId(),
+                            Instant.now());
                     com.ghostcommunity.backend.service.ChatReplyHelper.applySectionReplyToBuilder(builder, m, messagesById);
                     return builder.build();
                 })
@@ -372,6 +462,64 @@ public class MessageController {
                 "seenCount", viewers.size(),
                 "viewers", viewers
         ));
+    }
+
+    /**
+     * GET /api/messages/capsule/{messageId}/reveal
+     * Releases a Community Time Capsule once server UTC time >= unlockAt (or immediately for the sender).
+     * Never exposes real names.
+     */
+    @GetMapping("/capsule/{messageId}/reveal")
+    public ResponseEntity<?> revealSectionCapsule(@PathVariable Long messageId) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        User currentUser = userRepository.findByIdWithSectionAndCollege(userDetails.getId()).orElseThrow();
+        Message m = messageRepository.findById(messageId).orElse(null);
+        if (m == null || m.getAuthor() == null) {
+            return ResponseEntity.notFound().build();
+        }
+        if (m.getCollege() == null || currentUser.getCollege() == null
+                || !m.getCollege().getId().equals(currentUser.getCollege().getId())) {
+            return ResponseEntity.status(403).body(new MessageResponse("Forbidden"));
+        }
+
+        Instant now = Instant.now();
+        if (TimeCapsuleHelper.isLockedForViewer(m.getUnlockAt(), m.getAuthor().getId(), currentUser.getId(), now)) {
+            return ResponseEntity.status(425).body(Map.of(
+                    "locked", true,
+                    "unlockAt", m.getUnlockAt().toString(),
+                    "serverTime", now.toString()
+            ));
+        }
+
+        boolean isAuthorAdmin = m.getAuthor().isAdmin();
+        String secName = isAuthorAdmin
+                ? "System"
+                : (m.getAuthor().getPrimarySection() != null ? m.getAuthor().getPrimarySection().getName() : "");
+        String ghost = com.ghostcommunity.backend.service.ChatReplyHelper.resolveSectionSenderName(m.getAuthor());
+
+        ChatResponsePayload.ChatResponsePayloadBuilder builder = ChatResponsePayload.builder()
+                .action("CAPSULE_UNLOCK")
+                .messageId(m.getId())
+                .senderId(m.getAuthor().getId())
+                .ghostName(ghost)
+                .primarySection(secName)
+                .gender(isAuthorAdmin ? null : m.getAuthor().getGender())
+                .isAdmin(isAuthorAdmin)
+                .createdAt(m.getCreatedAt())
+                .isMe(m.getAuthor().getId().equals(currentUser.getId()))
+                .isForwarded(Boolean.TRUE.equals(m.getIsForwarded()));
+        TimeCapsuleHelper.applyCapsuleToBuilder(
+                builder,
+                m.getUnlockAt(),
+                m.getCapsuleTitle(),
+                m.getContent(),
+                m.getMessageType(),
+                m.getAuthor().getId(),
+                currentUser.getId(),
+                now);
+        com.ghostcommunity.backend.service.ChatReplyHelper.applySectionReplyToBuilder(builder, m, Collections.emptyMap());
+        return ResponseEntity.ok(builder.build());
     }
 
     @DeleteMapping("/{messageId}")

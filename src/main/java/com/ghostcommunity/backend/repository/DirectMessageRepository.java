@@ -51,4 +51,7 @@ public interface DirectMessageRepository extends JpaRepository<DirectMessage, Lo
     @org.springframework.transaction.annotation.Transactional
     @Query("UPDATE DirectMessage m SET m.isRead = true WHERE m.receiver.id = :myId AND m.sender.id = :partnerId AND UPPER(COALESCE(m.chatMode, 'DIRECT')) = UPPER(:mode) AND (m.isRead = false OR m.isRead IS NULL)")
     int markMessagesAsRead(@Param("myId") Long myId, @Param("partnerId") Long userId, @Param("mode") String mode);
+
+    @Query("SELECT m FROM DirectMessage m LEFT JOIN FETCH m.sender LEFT JOIN FETCH m.receiver WHERE m.unlockAt IS NOT NULL AND m.unlockAt <= :now AND (m.capsuleUnlockedNotified = false OR m.capsuleUnlockedNotified IS NULL)")
+    List<DirectMessage> findDueDmCapsules(@Param("now") java.time.Instant now);
 }

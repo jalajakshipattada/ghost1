@@ -438,6 +438,47 @@ public class NotificationService {
     }
 
     /**
+     * Notifies all active members in the college/community when a Ghost starts a new Weird Story.
+     * Strictly uses Ghost Name only (never exposes real names). Subsequent continuations do NOT notify.
+     */
+    @Async
+    public void notifySectionWeirdStoryStarted(
+            Long collegeId,
+            Long sectionId,
+            String sectionName,
+            Long starterId,
+            String starterGhostName,
+            String storyTitle,
+            String openingSnippet) {
+        if (sectionId == null || starterId == null) {
+            return;
+        }
+        List<User> recipients = collegeId != null
+                ? userRepository.findActiveCollegeRecipients(collegeId, starterId)
+                : userRepository.findActiveSectionRecipients(sectionId, starterId);
+        if (recipients == null || recipients.isEmpty()) {
+            return;
+        }
+        String sec = (sectionName != null && !sectionName.isBlank()) ? sectionName.trim() : "Section";
+        String ghost = (starterGhostName != null && !starterGhostName.isBlank()) ? starterGhostName.trim() : "Ghost";
+        String cleanTitle = (storyTitle != null && !storyTitle.isBlank()) ? storyTitle.trim() : "Weird Story";
+        String title = "\uD83D\uDCD6 #" + sec + " • " + ghost + " started a Weird Story";
+        String snippet = truncate((openingSnippet != null ? openingSnippet.replaceAll("\\s+", " ").trim() : ""), 90);
+        String body = snippet.isEmpty()
+                ? ("\"" + cleanTitle + "\" • Add 8 words to continue!")
+                : (cleanTitle + ": " + snippet);
+
+        Map<String, String> data = new HashMap<>();
+        data.put("type", "SECTION_CHAT");
+        data.put("targetId", String.valueOf(sectionId));
+        data.put("sectionName", sec);
+        data.put("senderName", ghost);
+        data.put("storyEvent", "STARTED");
+
+        deliverToUsers(recipients, "SECTION_CHAT", title, body, String.valueOf(sectionId), "SECTION", ghost, data);
+    }
+
+    /**
      * Notifies all active members in the college/community when a Time Capsule is dropped or unlocked.
      * Enforces Ghost-only identity (never leaks real names).
      */
@@ -908,6 +949,7 @@ public class NotificationService {
         if ("AUDIO".equals(type) || "VOICE".equals(type)) return "your voice note";
         if ("STICKER".equals(type)) return "your sticker";
         if ("CAPSULE".equals(type)) return "your Time Capsule";
+        if ("STORY".equals(type) || (content != null && content.startsWith("[STORY]"))) return "your Weird Story";
         if ("POST_SHARE".equals(type) || (content != null && content.contains("[POST_SHARE]"))) {
             return "your shared post";
         }
@@ -960,6 +1002,9 @@ public class NotificationService {
         if ("AUDIO".equals(type) || "VOICE".equals(type)) return "\uD83C\uDFA4 Sent a voice message";
         if ("STICKER".equals(type)) return "\uD83E\uDE75 Sent a sticker";
         if ("CAPSULE".equals(type)) return "\u23F3 Sent a Time Capsule";
+        if ("STORY".equals(type) || (content != null && content.startsWith("[STORY]"))) {
+            return "\uD83D\uDCD6 Started a Weird Story";
+        }
         if ("POST_SHARE".equals(type) || (content != null && content.contains("[POST_SHARE]"))) {
             return "\uD83D\uDD01 Shared a post";
         }
@@ -975,6 +1020,9 @@ public class NotificationService {
         if ("AUDIO".equals(type) || "VOICE".equals(type)) return "Tap to listen to your voice note";
         if ("STICKER".equals(type)) return "Tap to view your sticker";
         if ("CAPSULE".equals(type)) return "Tap to view your Time Capsule";
+        if ("STORY".equals(type) || (content != null && content.startsWith("[STORY]"))) {
+            return "Tap to read your Weird Story";
+        }
         if ("POST_SHARE".equals(type) || (content != null && content.contains("[POST_SHARE]"))) {
             return "Tap to view your shared post";
         }

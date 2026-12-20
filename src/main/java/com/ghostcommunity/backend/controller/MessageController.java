@@ -43,6 +43,12 @@ public class MessageController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ghostcommunity.backend.repository.ReportRepository reportRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ghostcommunity.backend.repository.WeirdStoryRepository weirdStoryRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ghostcommunity.backend.repository.WeirdStoryPartRepository weirdStoryPartRepository;
+
     /**
      * POST /api/messages/section/{sectionId}
      * Universal endpoint to send messages / post shares directly to a section.
@@ -549,12 +555,20 @@ public class MessageController {
             }
         }
 
-        // 3. Clean up foreign-key references (reactions & reports) before deleting the message
+        // 3. Clean up foreign-key references (reactions, reports, weird stories) before deleting the message
         if (messageReactionRepository != null) {
             messageReactionRepository.deleteByMessageId(messageId);
         }
         if (reportRepository != null) {
             reportRepository.detachReportsForMessage(messageId);
+        }
+        if (weirdStoryRepository != null) {
+            weirdStoryRepository.findByMessageId(messageId).ifPresent(story -> {
+                if (weirdStoryPartRepository != null) {
+                    weirdStoryPartRepository.deleteByStoryId(story.getId());
+                }
+                weirdStoryRepository.delete(story);
+            });
         }
 
         // 4. Delete it permanently from the database

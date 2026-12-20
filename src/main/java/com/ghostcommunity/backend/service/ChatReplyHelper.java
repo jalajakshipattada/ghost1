@@ -182,6 +182,10 @@ public final class ChatReplyHelper {
         if ("AUDIO".equals(type) || "VOICE".equals(type)) return "\uD83C\uDFA4 Voice note";
         if ("STICKER".equals(type)) return "\uD83E\uDE75 Sticker";
         if ("CAPSULE".equals(type)) return "\u23F3 Time Capsule";
+        if ("STORY".equals(type) || (content != null && content.startsWith("[STORY]"))) {
+            String t = extractJsonStringField(content, "title");
+            return t != null && !t.isBlank() ? "\uD83D\uDCD6 " + truncate(t, 110) : "\uD83D\uDCD6 Weird Story";
+        }
         if ("POST_SHARE".equals(type) || (content != null && content.contains("[POST_SHARE]"))) {
             return "\uD83D\uDD01 Shared post";
         }
@@ -217,10 +221,15 @@ public final class ChatReplyHelper {
     }
 
     private static String extractPollQuestion(String content) {
-        if (content == null) return null;
-        int qIdx = content.indexOf("\"q\":\"");
+        return extractJsonStringField(content, "q");
+    }
+
+    private static String extractJsonStringField(String content, String key) {
+        if (content == null || key == null) return null;
+        String marker = "\"" + key + "\":\"";
+        int qIdx = content.indexOf(marker);
         if (qIdx == -1) return null;
-        int start = qIdx + 5;
+        int start = qIdx + marker.length();
         int end = content.indexOf("\"", start);
         if (end <= start) return null;
         return content.substring(start, end).replace("\\\"", "\"").trim();

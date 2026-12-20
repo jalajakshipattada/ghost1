@@ -45,6 +45,12 @@ public class AdminController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ghostcommunity.backend.service.RallyMatchmakingService rallyMatchmakingService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private WeirdStoryRepository weirdStoryRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private WeirdStoryPartRepository weirdStoryPartRepository;
+
     @org.springframework.beans.factory.annotation.Value("${admin.master-key:}")
     private String adminMasterKey;
 
@@ -171,6 +177,9 @@ public class AdminController {
         log.warn("ADMIN TRIGGERED FULL DATABASE PURGE - WIPING ALL USERS AND GENERATED DATA!");
         try {
             jdbcTemplate.execute("TRUNCATE TABLE message_reactions, direct_messages, messages, comment_likes, comments, post_likes, saved_posts, reports, poll_votes, poll_options, polls, posts, app_notifications, blocks, password_reset_tokens, section_reads, users CASCADE;");
+            try {
+                jdbcTemplate.execute("TRUNCATE TABLE weird_story_parts, weird_stories CASCADE;");
+            } catch (Exception ignored) {}
             try {
                 jdbcTemplate.execute("TRUNCATE TABLE campus_structures, fortress_raid_logs, fortresses CASCADE;");
             } catch (Exception ignored) {}
@@ -651,6 +660,14 @@ public class AdminController {
             log.warn("delete reactions error: {}", e.getMessage());
         }
 
+        // 3b. Delete Weird Stories & Parts in this section
+        try {
+            if (weirdStoryPartRepository != null) weirdStoryPartRepository.deleteBySectionId(sectionId);
+            if (weirdStoryRepository != null) weirdStoryRepository.deleteBySectionId(sectionId);
+        } catch (Exception e) {
+            log.warn("delete weirdStories error: {}", e.getMessage());
+        }
+
         // 4. Delete messages in this section
         try {
             messageRepository.deleteByDestinationSectionId(sectionId);
@@ -746,8 +763,10 @@ public class AdminController {
             reportRepository.detachReportsForCollege(collegeId);
         } catch (Exception ignored) {}
 
-        // 5. Delete reactions and messages for this college
+        // 5. Delete reactions, weird stories, and messages for this college
         try {
+            if (weirdStoryPartRepository != null) weirdStoryPartRepository.deleteByCollegeId(collegeId);
+            if (weirdStoryRepository != null) weirdStoryRepository.deleteByCollegeId(collegeId);
             messageReactionRepository.deleteByCollegeId(collegeId);
             messageRepository.deleteByCollegeId(collegeId);
         } catch (Exception ignored) {}
@@ -897,6 +916,12 @@ public class AdminController {
 
             // 6. Delete direct messages where user was sender or receiver
             jdbcTemplate.execute("DELETE FROM direct_messages WHERE sender_id = " + userId + " OR receiver_id = " + userId);
+
+            // 6b. Delete Weird Story parts & stories involving user
+            try {
+                jdbcTemplate.execute("DELETE FROM weird_story_parts WHERE author_id = " + userId + " OR story_id IN (SELECT id FROM weird_stories WHERE starter_id = " + userId + ")");
+                jdbcTemplate.execute("DELETE FROM weird_stories WHERE starter_id = " + userId);
+            } catch (Exception ignored) {}
 
             // 7. Delete section messages authored by user
             jdbcTemplate.execute("DELETE FROM messages WHERE author_id = " + userId);

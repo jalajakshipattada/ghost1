@@ -163,6 +163,11 @@ class UserBlockModerationTest {
         assertEquals(true, rows.get(0).get("isAnonymous"));
         assertEquals("PhantomBob", rows.get(0).get("displayName"));
         assertEquals("", rows.get(0).get("profileImageUrl"));
+
+        when(blockRepository.findBlockedIdsByBlockerId(101L)).thenReturn(List.of(202L));
+        ResponseEntity<?> idsResp = moderationController.listBlockedUserIds();
+        assertEquals(200, idsResp.getStatusCode().value());
+        assertEquals(List.of(202L), idsResp.getBody());
     }
 
     @Test

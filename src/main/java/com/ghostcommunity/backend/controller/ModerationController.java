@@ -386,6 +386,15 @@ public class ModerationController {
         return ResponseEntity.ok(list);
     }
 
+    @GetMapping("/block/ids")
+    @Transactional(readOnly = true)
+    public ResponseEntity<?> listBlockedUserIds() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        java.util.List<Long> ids = blockRepository.findBlockedIdsByBlockerId(userDetails.getId());
+        return ResponseEntity.ok(ids != null ? ids : java.util.Collections.emptyList());
+    }
+
     @DeleteMapping("/block/{blockId}")
     @Transactional
     public ResponseEntity<?> unblockByBlockId(@PathVariable Long blockId) {

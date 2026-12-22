@@ -43,6 +43,28 @@ public class FeedController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ghostcommunity.backend.service.NotificationService notificationService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private BlockRepository blockRepository;
+
+    private Set<Long> getBlockedUserIds(Long viewerId) {
+        if (blockRepository == null || viewerId == null) {
+            return java.util.Collections.emptySet();
+        }
+        try {
+            List<Long> ids = blockRepository.findBlockedIdsByBlockerId(viewerId);
+            return ids != null ? new HashSet<>(ids) : java.util.Collections.emptySet();
+        } catch (Exception e) {
+            return java.util.Collections.emptySet();
+        }
+    }
+
+    private boolean isBlockedAuthor(Post post, Set<Long> blockedIds) {
+        return post != null
+                && post.getAuthor() != null
+                && post.getAuthor().getId() != null
+                && blockedIds.contains(post.getAuthor().getId());
+    }
+
     public Map<String, Object> formatPostMap(Post post, User user) {
         int score = postLikeRepository.getScoreByPostId(post.getId());
         var myLikeOpt = postLikeRepository.findByPostIdAndUserId(post.getId(), user.getId());
@@ -241,6 +263,7 @@ public class FeedController {
                                      @RequestParam(required = false) String query,
                                      @RequestParam(defaultValue = "true") boolean allColleges) {
         User user = getCurrentUser();
+        Set<Long> blockedIds = getBlockedUserIds(user.getId());
         boolean queryPresent = query != null && !query.trim().isEmpty();
 
         if (queryPresent) {
@@ -251,7 +274,10 @@ public class FeedController {
                 postsPage = postRepository.searchByCollegeAndQuery(
                     user.getCollege().getId(), query.trim(), PageRequest.of(page, size));
             }
-            List<Map<String, Object>> feed = formatPostList(postsPage.getContent(), user, null, null);
+            List<Post> filteredSearch = postsPage.getContent().stream()
+                    .filter(p -> !isBlockedAuthor(p, blockedIds))
+                    .collect(Collectors.toList());
+            List<Map<String, Object>> feed = formatPostList(filteredSearch, user, null, null);
 
             Map<String, Object> response = new HashMap<>();
             response.put("content", feed);
@@ -261,7 +287,9 @@ public class FeedController {
         }
 
         // 1. Fetch pinned admin announcements (Always show at TOP of feed)
-        List<Post> pinnedPosts = postRepository.findByIsPinnedTrueOrderByCreatedAtDesc();
+        List<Post> pinnedPosts = postRepository.findByIsPinnedTrueOrderByCreatedAtDesc().stream()
+                .filter(p -> !isBlockedAuthor(p, blockedIds))
+                .collect(Collectors.toList());
 
         // 2. Fetch candidate feed posts
         List<Post> candidatePosts;
@@ -278,10 +306,10 @@ public class FeedController {
             }
         }
 
-        // Filter out any already-pinned posts from algorithmic list
+        // Filter out any already-pinned posts and blocked authors from algorithmic list
         Set<Long> pinnedIds = pinnedPosts.stream().map(Post::getId).collect(Collectors.toSet());
         List<Post> unpinnedCandidates = candidatePosts.stream()
-                .filter(p -> !pinnedIds.contains(p.getId()))
+                .filter(p -> !pinnedIds.contains(p.getId()) && !isBlockedAuthor(p, blockedIds))
                 .collect(Collectors.toList());
 
         List<Long> postIds = unpinnedCandidates.stream().map(Post::getId).collect(Collectors.toList());
@@ -538,7 +566,10 @@ public class FeedController {
     @GetMapping("/{postId}/comments")
     public ResponseEntity<?> getComments(@PathVariable Long postId) {
         User user = getCurrentUser();
-        List<Comment> comments = commentRepository.findByPostIdOrderByCreatedAtAsc(postId);
+        Set<Long> blockedIds = getBlockedUserIds(user.getId());
+        List<Comment> comments = commentRepository.findByPostIdOrderByCreatedAtAsc(postId).stream()
+                .filter(c -> c.getAuthor() == null || c.getAuthor().getId() == null || !blockedIds.contains(c.getAuthor().getId()))
+                .collect(Collectors.toList());
         List<Map<String, Object>> res = comments.stream().map(c -> {
             Map<String, Object> map = new HashMap<>();
             map.put("id", c.getId());
@@ -959,6 +990,7 @@ public class FeedController {
         }
 
         User user = getCurrentUser();
+        Set<Long> blockedIds = getBlockedUserIds(user.getId());
         Long collegeId = user.getCollege() != null ? user.getCollege().getId() : null;
         String q = query.trim();
         String[] tokens = q.split("\\s+");
@@ -973,7 +1005,10 @@ public class FeedController {
                 }
             }
         }
-        List<Post> limitedPosts = matchedPosts.stream().limit(40).collect(Collectors.toList());
+        List<Post> limitedPosts = matchedPosts.stream()
+                .filter(p -> !isBlockedAuthor(p, blockedIds))
+                .limit(40)
+                .collect(Collectors.toList());
         List<Map<String, Object>> posts = formatPostList(limitedPosts, user, null, null);
 
         // 2. Search cross-college real users (strictly by realName/college/section — never match or expose secret ghostName)
@@ -987,6 +1022,7 @@ public class FeedController {
             }
         }
         List<Map<String, Object>> users = matchedUsers.stream()
+                .filter(u -> u.getId() != null && !blockedIds.contains(u.getId()))
                 .limit(40)
                 .map(u -> {
                     Map<String, Object> m = new HashMap<>();

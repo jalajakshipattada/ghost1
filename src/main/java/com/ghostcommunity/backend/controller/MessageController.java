@@ -49,6 +49,9 @@ public class MessageController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ghostcommunity.backend.repository.WeirdStoryPartRepository weirdStoryPartRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ghostcommunity.backend.repository.BlockRepository blockRepository;
+
     /**
      * POST /api/messages/section/{sectionId}
      * Universal endpoint to send messages / post shares directly to a section.
@@ -284,8 +287,20 @@ public class MessageController {
             }
         }
 
+        java.util.Set<Long> blockedIds = Collections.emptySet();
+        if (blockRepository != null && currentUser.getId() != null) {
+            try {
+                List<Long> rawBlocked = blockRepository.findBlockedIdsByBlockerId(currentUser.getId());
+                if (rawBlocked != null && !rawBlocked.isEmpty()) {
+                    blockedIds = new java.util.HashSet<>(rawBlocked);
+                }
+            } catch (Exception ignored) {}
+        }
+        final java.util.Set<Long> finalBlockedIds = blockedIds;
+
         List<ChatResponsePayload> history = messages.stream()
-                .filter(m -> m.getAuthor() != null)
+                .filter(m -> m.getAuthor() != null
+                        && (m.getAuthor().getId() == null || !finalBlockedIds.contains(m.getAuthor().getId())))
                 .map(m -> {
                     boolean isAuthorAdmin = m.getAuthor().isAdmin();
                     String secName = isAuthorAdmin

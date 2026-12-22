@@ -36,6 +36,9 @@ public class DirectMessageController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ghostcommunity.backend.service.PresenceService presenceService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ghostcommunity.backend.repository.BlockRepository blockRepository;
+
     // DTO for inbox list items
     record InboxDto(
         Long partnerId,
@@ -153,10 +156,23 @@ public class DirectMessageController {
 
         List<DirectMessage> allMessages = dmRepository.findAllUserMessagesByMode(myId, mode);
 
-        // Keep only the latest message per partner
+        Set<Long> blockedIds = Collections.emptySet();
+        if (blockRepository != null) {
+            try {
+                List<Long> rawBlocked = blockRepository.findBlockedIdsByBlockerId(myId);
+                if (rawBlocked != null && !rawBlocked.isEmpty()) {
+                    blockedIds = new HashSet<>(rawBlocked);
+                }
+            } catch (Exception ignored) {}
+        }
+
+        // Keep only the latest message per partner (hiding blocked partners)
         Map<Long, DirectMessage> latestPerPartner = new LinkedHashMap<>();
         for (DirectMessage m : allMessages) {
             Long partnerId = m.getSender().getId().equals(myId) ? m.getReceiver().getId() : m.getSender().getId();
+            if (blockedIds.contains(partnerId)) {
+                continue;
+            }
             latestPerPartner.putIfAbsent(partnerId, m);
         }
 
@@ -269,6 +285,12 @@ public class DirectMessageController {
         UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
         User sender = userRepository.findById(userDetails.getId()).orElseThrow();
         User receiver = userRepository.findById(userId).orElseThrow();
+
+        if (blockRepository != null
+                && (blockRepository.existsByBlockerIdAndBlockedId(receiver.getId(), sender.getId())
+                        || blockRepository.existsByBlockerIdAndBlockedId(sender.getId(), receiver.getId()))) {
+            return ResponseEntity.status(403).body(Map.of("message", "Unable to send message to this user."));
+        }
 
         String cleanMode = (mode != null && mode.equalsIgnoreCase("GHOST")) ? "GHOST" : "DIRECT";
         boolean isGhost = "GHOST".equalsIgnoreCase(cleanMode);

@@ -248,27 +248,211 @@ public class ModerationController {
     }
 
     @PostMapping("/block/message/{messageId}")
+    @Transactional
     public ResponseEntity<?> blockAuthorOfMessage(@PathVariable Long messageId) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
         User blocker = userRepository.findById(userDetails.getId()).orElseThrow();
 
-        Message message = messageRepository.findById(messageId)
-                .orElseThrow(() -> new RuntimeException("Message not found"));
+        Message message = messageRepository.findById(messageId).orElse(null);
+        if (message == null || message.getAuthor() == null) {
+            return ResponseEntity.status(404).body(new MessageResponse("Message not found."));
+        }
         User blockedUser = message.getAuthor();
 
         if (blocker.getId().equals(blockedUser.getId())) {
             return ResponseEntity.badRequest().body(new MessageResponse("You cannot block yourself."));
         }
-
-        if (!blockRepository.existsByBlockerIdAndBlockedId(blocker.getId(), blockedUser.getId())) {
-            Block block = Block.builder()
-                    .blocker(blocker)
-                    .blocked(blockedUser)
-                    .build();
-            blockRepository.save(block);
+        if (blockedUser.isAdmin()) {
+            return ResponseEntity.badRequest().body(new MessageResponse("Official Campus Admin accounts cannot be blocked."));
         }
 
-        return ResponseEntity.ok(new MessageResponse("You will no longer see messages from this Ghost."));
+        Block savedBlock = upsertBlock(blocker, blockedUser, "COMMUNITY");
+        String ghostLabel = (blockedUser.getGhostName() != null && !blockedUser.getGhostName().isBlank())
+                ? blockedUser.getGhostName()
+                : "Ghost";
+
+        Map<String, Object> res = new HashMap<>();
+        res.put("message", "You will no longer see messages from this Ghost.");
+        res.put("blockId", savedBlock.getId());
+        res.put("blockedLabel", ghostLabel);
+        return ResponseEntity.ok(res);
+    }
+
+    @PostMapping("/block/post/{postId}")
+    @Transactional
+    public ResponseEntity<?> blockAuthorOfPost(@PathVariable Long postId) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        User blocker = userRepository.findById(userDetails.getId()).orElseThrow();
+
+        Post post = postRepository.findById(postId).orElse(null);
+        if (post == null || post.getAuthor() == null) {
+            return ResponseEntity.status(404).body(new MessageResponse("Post not found."));
+        }
+        User blockedUser = post.getAuthor();
+        if (blocker.getId().equals(blockedUser.getId())) {
+            return ResponseEntity.badRequest().body(new MessageResponse("You cannot block yourself."));
+        }
+        boolean isOfficialBroadcast = blockedUser.isAdmin()
+                || Boolean.TRUE.equals(post.getIsPinned())
+                || "AD".equalsIgnoreCase(post.getMediaType())
+                || (post.getContent() != null && post.getContent().startsWith("[OFFICIAL ADMIN]"));
+        if (isOfficialBroadcast) {
+            return ResponseEntity.badRequest().body(new MessageResponse("Official Campus announcements cannot be blocked."));
+        }
+
+        boolean isDirectPost = post.getContent() != null && post.getContent().startsWith("[DIRECT");
+        String mode = isDirectPost ? "DIRECT" : "POST";
+        Block savedBlock = upsertBlock(blocker, blockedUser, mode);
+
+        String displayLabel = isDirectPost
+                ? resolveRealDisplayName(blockedUser)
+                : ((blockedUser.getGhostName() != null && !blockedUser.getGhostName().isBlank())
+                        ? blockedUser.getGhostName()
+                        : "Ghost");
+
+        Map<String, Object> res = new HashMap<>();
+        res.put("message", "User blocked. You will no longer see their posts.");
+        res.put("blockId", savedBlock.getId());
+        res.put("blockedLabel", displayLabel);
+        return ResponseEntity.ok(res);
+    }
+
+    @PostMapping("/block/user/{targetUserId}")
+    @Transactional
+    public ResponseEntity<?> blockUserById(
+            @PathVariable Long targetUserId,
+            @RequestParam(defaultValue = "DIRECT") String mode) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        User blocker = userRepository.findById(userDetails.getId()).orElseThrow();
+
+        if (blocker.getId().equals(targetUserId)) {
+            return ResponseEntity.badRequest().body(new MessageResponse("You cannot block yourself."));
+        }
+        User blockedUser = userRepository.findById(targetUserId).orElse(null);
+        if (blockedUser == null) {
+            return ResponseEntity.status(404).body(new MessageResponse("User not found."));
+        }
+        if (blockedUser.isAdmin()) {
+            return ResponseEntity.badRequest().body(new MessageResponse("Official Campus Admin accounts cannot be blocked."));
+        }
+
+        boolean isGhost = "GHOST".equalsIgnoreCase(mode);
+        Block savedBlock = upsertBlock(blocker, blockedUser, isGhost ? "GHOST" : "DIRECT");
+        String label = isGhost
+                ? ((blockedUser.getGhostName() != null && !blockedUser.getGhostName().isBlank())
+                        ? blockedUser.getGhostName()
+                        : "Ghost")
+                : resolveRealDisplayName(blockedUser);
+
+        Map<String, Object> res = new HashMap<>();
+        res.put("message", "User blocked.");
+        res.put("blockId", savedBlock.getId());
+        res.put("blockedLabel", label);
+        return ResponseEntity.ok(res);
+    }
+
+    @GetMapping("/blocks")
+    @Transactional(readOnly = true)
+    public ResponseEntity<?> listBlockedUsers() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        Long myId = userDetails.getId();
+
+        java.util.List<Block> blocks = blockRepository.findByBlockerIdWithBlockedOrderByCreatedAtDesc(myId);
+        java.util.List<Map<String, Object>> list = new java.util.ArrayList<>();
+        if (blocks != null) {
+            for (Block b : blocks) {
+                User target = b.getBlocked();
+                if (target == null) continue;
+                boolean isDirect = "DIRECT".equalsIgnoreCase(b.getSourceMode());
+                String displayName = isDirect
+                        ? resolveRealDisplayName(target)
+                        : ((target.getGhostName() != null && !target.getGhostName().isBlank())
+                                ? target.getGhostName()
+                                : "Ghost");
+                Map<String, Object> row = new HashMap<>();
+                row.put("blockId", b.getId());
+                row.put("isAnonymous", !isDirect);
+                row.put("displayName", displayName);
+                row.put("profileImageUrl", isDirect && target.getProfileImageUrl() != null ? target.getProfileImageUrl() : "");
+                row.put("sourceMode", b.getSourceMode() != null ? b.getSourceMode() : "COMMUNITY");
+                row.put("createdAt", b.getCreatedAt() != null ? b.getCreatedAt().toString() + "Z" : null);
+                list.add(row);
+            }
+        }
+        return ResponseEntity.ok(list);
+    }
+
+    @DeleteMapping("/block/{blockId}")
+    @Transactional
+    public ResponseEntity<?> unblockByBlockId(@PathVariable Long blockId) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        Long myId = userDetails.getId();
+
+        Block block = blockRepository.findById(blockId).orElse(null);
+        if (block == null) {
+            return ResponseEntity.notFound().build();
+        }
+        if (block.getBlocker() == null || !block.getBlocker().getId().equals(myId)) {
+            return ResponseEntity.status(403).body(new MessageResponse("Forbidden"));
+        }
+        blockRepository.delete(block);
+        return ResponseEntity.ok(Map.of("message", "User unblocked.", "unblocked", true));
+    }
+
+    @DeleteMapping("/block/user/{targetUserId}")
+    @Transactional
+    public ResponseEntity<?> unblockByUserId(@PathVariable Long targetUserId) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        blockRepository.deleteByBlockerIdAndBlockedId(userDetails.getId(), targetUserId);
+        return ResponseEntity.ok(Map.of("message", "User unblocked.", "unblocked", true));
+    }
+
+    @GetMapping("/block/status/{targetUserId}")
+    @Transactional(readOnly = true)
+    public ResponseEntity<?> getBlockStatus(@PathVariable Long targetUserId) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        Long myId = userDetails.getId();
+        boolean blockedByMe = blockRepository.existsByBlockerIdAndBlockedId(myId, targetUserId);
+        boolean blockedMe = blockRepository.existsByBlockerIdAndBlockedId(targetUserId, myId);
+        return ResponseEntity.ok(Map.of(
+                "blockedByMe", blockedByMe,
+                "blockedMe", blockedMe,
+                "isBlocked", blockedByMe || blockedMe
+        ));
+    }
+
+    private Block upsertBlock(User blocker, User blockedUser, String sourceMode) {
+        var existingOpt = blockRepository.findByBlockerIdAndBlockedId(blocker.getId(), blockedUser.getId());
+        if (existingOpt != null && existingOpt.isPresent()) {
+            Block existing = existingOpt.get();
+            if ("DIRECT".equalsIgnoreCase(sourceMode) && !"DIRECT".equalsIgnoreCase(existing.getSourceMode())) {
+                existing.setSourceMode("DIRECT");
+                return blockRepository.save(existing);
+            }
+            return existing;
+        }
+        Block block = Block.builder()
+                .blocker(blocker)
+                .blocked(blockedUser)
+                .sourceMode(sourceMode)
+                .build();
+        return blockRepository.save(block);
+    }
+
+    private String resolveRealDisplayName(User u) {
+        if (u == null) return "Member";
+        String real = u.getRealName();
+        if (real != null && !real.isBlank() && !real.equalsIgnoreCase("Student")) {
+            return real.trim();
+        }
+        String g = u.getGhostName();
+        return (g != null && !g.isBlank()) ? g.trim() : "Member";
     }
 }

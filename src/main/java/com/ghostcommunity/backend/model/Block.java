@@ -22,6 +22,9 @@ public class Block {
     @JoinColumn(name = "blocked_id", nullable = false)
     private User blocked;
 
+    @Column(name = "source_mode", length = 30)
+    private String sourceMode;
+
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

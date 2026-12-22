@@ -71,7 +71,7 @@ public class WebSecurityConfig {
                         .requestMatchers("/api/onboarding/**").permitAll() // Allow dynamic college/section onboarding
                         .requestMatchers("/ws-ghost/**").permitAll() // Allow WebSocket Handshake
                         .requestMatchers("/api/media/download/**").permitAll() // Allow public image viewing
-                        .requestMatchers("/api/app/version", "/privacy-policy", "/account-deletion").permitAll() // Play Store legal pages & app update check
+                        .requestMatchers("/api/app/version", "/privacy-policy", "/account-deletion", "/child-safety").permitAll() // Play Store legal pages & app update check
                         .requestMatchers("/api/admin/claim-login").permitAll() // Web admin login guarded by ADMIN_MASTER_KEY env var
                         .requestMatchers("/share/**", "/download/**").permitAll() // Allow public post sharing previews & direct app download
                         .requestMatchers("/", "/index.html", "/admin", "/admin/", "/admin/**", "/admin123", "/admin123/", "/admin123/**", "/static/**", "/*.html", "/*.js", "/*.css", "/assets/**").permitAll()

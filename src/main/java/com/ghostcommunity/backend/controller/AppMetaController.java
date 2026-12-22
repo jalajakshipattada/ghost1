@@ -15,6 +15,7 @@ import java.util.Map;
  * - GET /api/app/version
  * - GET /privacy-policy
  * - GET /account-deletion
+ * - GET /child-safety
  */
 @CrossOrigin(origins = "*", maxAge = 3600)
 @RestController
@@ -149,6 +150,61 @@ public class AppMetaController {
                     <p>Send an email from your registered address to <a href="mailto:supportghosthub@gmail.com?subject=Delete%20My%20GHOST%20Account">supportghosthub@gmail.com</a> with the subject <strong>"Delete My GHOST Account"</strong>. Our support team will verify ownership and permanently remove your account and associated data within 7 business days.</p>
 
                     <p style="margin-top: 24px;"><a href="/privacy-policy">Read our Privacy Policy</a></p>
+                  </div>
+                </body>
+                </html>
+                """;
+        return ResponseEntity.ok(html);
+    }
+
+    @GetMapping(value = "/child-safety", produces = MediaType.TEXT_HTML_VALUE)
+    public ResponseEntity<String> childSafetyStandards() {
+        String html = """
+                <!DOCTYPE html>
+                <html lang="en">
+                <head>
+                  <meta charset="UTF-8" />
+                  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+                  <title>GHOST (GhostHub) — Child Safety &amp; CSAE Prevention Standards</title>
+                  <style>
+                    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0b0914; color: #e5e7eb; margin: 0; padding: 32px 18px; line-height: 1.65; }
+                    .card { max-width: 780px; margin: 0 auto; background: #141122; border: 1px solid #2a2245; border-radius: 18px; padding: 28px 26px; }
+                    h1 { color: #ffffff; margin-top: 0; font-size: 24px; }
+                    h2 { color: #c084fc; font-size: 17px; margin-top: 24px; }
+                    p, li { color: #d1d5db; font-size: 14.5px; }
+                    a { color: #22d3ee; }
+                    .muted { color: #9ca3af; font-size: 13px; }
+                  </style>
+                </head>
+                <body>
+                  <div class="card">
+                    <h1>GHOST (GhostHub) Child Safety &amp; CSAE Prevention Standards</h1>
+                    <p class="muted">Effective Date: December 2026 &bull; Safety Contact: <a href="mailto:supportghosthub@gmail.com">supportghosthub@gmail.com</a></p>
+                    <p>GHOST (also published as GhostHub) maintains a strict zero-tolerance policy against Child Sexual Abuse and Exploitation (CSAE) and Child Sexual Abuse Material (CSAM). Keeping our platform safe from abuse and protecting minors is non-negotiable across every feature, including feed posts, community section chats, direct messages, and Ghost mode.</p>
+
+                    <h2>1. Zero Tolerance for CSAE &amp; CSAM</h2>
+                    <ul>
+                      <li><strong>Strictly Prohibited Content &amp; Behavior:</strong> Any uploading, sharing, requesting, grooming, sextortion, solicitation, or depiction of Child Sexual Abuse Material (CSAM) or Child Sexual Abuse and Exploitation (CSAE) is strictly prohibited.</li>
+                      <li><strong>Age Eligibility:</strong> GHOST is designed for users aged 13 and older and requires verified campus onboarding. Accounts suspected of underage exploitation or abuse are immediately suspended and permanently terminated.</li>
+                    </ul>
+
+                    <h2>2. In-App Reporting &amp; User Blocking</h2>
+                    <ul>
+                      <li><strong>Report Content or Users:</strong> Users can report inappropriate posts, community messages, direct messages, or Ghost messages directly inside the app via the report option (flagged to Campus &amp; Platform Moderation).</li>
+                      <li><strong>Immediate Blocking:</strong> Users can block any sender from Feed posts, Community Section Chats, or Direct/Ghost DMs, immediately hiding their content and preventing direct contact.</li>
+                      <li><strong>External Safety Reports:</strong> Urgent child safety concerns can also be reported directly to our Child Safety Officer at <a href="mailto:supportghosthub@gmail.com?subject=Urgent%20Child%20Safety%20Report">supportghosthub@gmail.com</a>.</li>
+                    </ul>
+
+                    <h2>3. Enforcement &amp; Reporting to Authorities</h2>
+                    <ul>
+                      <li>Upon identifying or receiving a report of potential CSAM or CSAE, GHOST immediately removes offending media and messages, permanently bans the offending account(s), and preserves relevant records as required by law.</li>
+                      <li>GHOST complies with all applicable child safety laws and reports confirmed CSAM/CSAE incidents to relevant regional and national law enforcement authorities and clearinghouses (such as NCMEC or local cybercrime authorities).</li>
+                    </ul>
+
+                    <h2>4. Designated Child Safety Point of Contact</h2>
+                    <p>For inquiries regarding our child safety practices, compliance, or urgent escalations, contact: <a href="mailto:supportghosthub@gmail.com">supportghosthub@gmail.com</a>.</p>
+
+                    <p style="margin-top: 24px;"><a href="/privacy-policy">Privacy Policy</a> &bull; <a href="/account-deletion">Account Deletion</a></p>
                   </div>
                 </body>
                 </html>

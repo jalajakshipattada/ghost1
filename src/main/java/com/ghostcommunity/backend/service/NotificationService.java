@@ -331,6 +331,15 @@ public class NotificationService {
 
     @Async
     public void notifyDirectMessage(Long senderId, Long receiverId, String senderDisplayName, String chatMode, String messageContent, String messageType) {
+        sendDirectMessageNotification(senderId, receiverId, senderDisplayName, chatMode, messageContent, messageType, null, false);
+    }
+
+    @Async
+    public void notifyDirectMessage(Long senderId, Long receiverId, String senderDisplayName, String chatMode, String messageContent, String messageType, String threadKey, boolean partnerRealKnown) {
+        sendDirectMessageNotification(senderId, receiverId, senderDisplayName, chatMode, messageContent, messageType, threadKey, partnerRealKnown);
+    }
+
+    private void sendDirectMessageNotification(Long senderId, Long receiverId, String senderDisplayName, String chatMode, String messageContent, String messageType, String threadKey, boolean partnerRealKnown) {
         if (senderId == null || receiverId == null || senderId.equals(receiverId)) {
             return;
         }
@@ -361,6 +370,10 @@ public class NotificationService {
         data.put("targetId", String.valueOf(senderId));
         data.put("chatMode", cleanMode);
         data.put("senderName", display);
+        if (threadKey != null && !threadKey.isBlank()) {
+            data.put("threadKey", threadKey.trim().toUpperCase());
+        }
+        data.put("partnerRealKnown", String.valueOf(!isGhost || partnerRealKnown));
 
         deliverToUsers(List.of(receiver), type, title, body, String.valueOf(senderId), cleanMode, display, data);
     }
@@ -389,6 +402,15 @@ public class NotificationService {
 
     @Async
     public void notifyIdentityRevealDeclined(Long declinerId, Long partnerId, String declinerGhostName) {
+        sendIdentityRevealDeclinedNotification(declinerId, partnerId, declinerGhostName, null, false);
+    }
+
+    @Async
+    public void notifyIdentityRevealDeclined(Long declinerId, Long partnerId, String declinerGhostName, String threadKey, boolean partnerRealKnown) {
+        sendIdentityRevealDeclinedNotification(declinerId, partnerId, declinerGhostName, threadKey, partnerRealKnown);
+    }
+
+    private void sendIdentityRevealDeclinedNotification(Long declinerId, Long partnerId, String declinerGhostName, String threadKey, boolean partnerRealKnown) {
         if (declinerId == null || partnerId == null || declinerId.equals(partnerId)) {
             return;
         }
@@ -407,6 +429,10 @@ public class NotificationService {
         data.put("targetId", String.valueOf(declinerId));
         data.put("chatMode", "GHOST");
         data.put("senderName", ghost);
+        if (threadKey != null && !threadKey.isBlank()) {
+            data.put("threadKey", threadKey.trim().toUpperCase());
+        }
+        data.put("partnerRealKnown", String.valueOf(partnerRealKnown));
 
         deliverToUsers(List.of(partner), "GHOST_CHAT", title, body, String.valueOf(declinerId), "GHOST", ghost, data);
     }
@@ -537,6 +563,35 @@ public class NotificationService {
             String capsuleTitle,
             java.time.Instant unlockAt,
             boolean unlocked) {
+        sendDirectCapsuleEventNotification(senderId, receiverId, senderDisplayName, chatMode, capsuleMediaType, capsuleTitle, unlockAt, unlocked, null, false);
+    }
+
+    @Async
+    public void notifyDirectCapsuleEvent(
+            Long senderId,
+            Long receiverId,
+            String senderDisplayName,
+            String chatMode,
+            String capsuleMediaType,
+            String capsuleTitle,
+            java.time.Instant unlockAt,
+            boolean unlocked,
+            String threadKey,
+            boolean partnerRealKnown) {
+        sendDirectCapsuleEventNotification(senderId, receiverId, senderDisplayName, chatMode, capsuleMediaType, capsuleTitle, unlockAt, unlocked, threadKey, partnerRealKnown);
+    }
+
+    private void sendDirectCapsuleEventNotification(
+            Long senderId,
+            Long receiverId,
+            String senderDisplayName,
+            String chatMode,
+            String capsuleMediaType,
+            String capsuleTitle,
+            java.time.Instant unlockAt,
+            boolean unlocked,
+            String threadKey,
+            boolean partnerRealKnown) {
         if (senderId == null || receiverId == null || senderId.equals(receiverId)) {
             return;
         }
@@ -573,6 +628,10 @@ public class NotificationService {
         data.put("chatMode", cleanMode);
         data.put("senderName", display);
         data.put("capsuleEvent", unlocked ? "UNLOCKED" : "DROPPED");
+        if (threadKey != null && !threadKey.isBlank()) {
+            data.put("threadKey", threadKey.trim().toUpperCase());
+        }
+        data.put("partnerRealKnown", String.valueOf(!isGhost || partnerRealKnown));
 
         deliverToUsers(List.of(receiver), type, title, body, String.valueOf(senderId), cleanMode, display, data);
     }
@@ -588,6 +647,37 @@ public class NotificationService {
             String messageType,
             Long targetId,
             String sectionName) {
+        sendMessageReactionNotification(chatContext, messageAuthorId, reactorId, reactorDisplayName, emoji, messageContent, messageType, targetId, sectionName, null, false);
+    }
+
+    @Async
+    public void notifyMessageReaction(
+            String chatContext,
+            Long messageAuthorId,
+            Long reactorId,
+            String reactorDisplayName,
+            String emoji,
+            String messageContent,
+            String messageType,
+            Long targetId,
+            String sectionName,
+            String threadKey,
+            boolean partnerRealKnown) {
+        sendMessageReactionNotification(chatContext, messageAuthorId, reactorId, reactorDisplayName, emoji, messageContent, messageType, targetId, sectionName, threadKey, partnerRealKnown);
+    }
+
+    private void sendMessageReactionNotification(
+            String chatContext,
+            Long messageAuthorId,
+            Long reactorId,
+            String reactorDisplayName,
+            String emoji,
+            String messageContent,
+            String messageType,
+            Long targetId,
+            String sectionName,
+            String threadKey,
+            boolean partnerRealKnown) {
         if (messageAuthorId == null || reactorId == null || messageAuthorId.equals(reactorId) || emoji == null || emoji.isBlank()) {
             return;
         }
@@ -632,6 +722,12 @@ public class NotificationService {
         data.put("targetId", routeTargetId);
         data.put("chatMode", chatMode);
         data.put("senderName", display);
+        if (threadKey != null && !threadKey.isBlank()) {
+            data.put("threadKey", threadKey.trim().toUpperCase());
+        }
+        if (isGhost || isDirect) {
+            data.put("partnerRealKnown", String.valueOf(!isGhost || partnerRealKnown));
+        }
         if (sectionName != null && !sectionName.isBlank()) {
             data.put("sectionName", sectionName.trim());
         }

@@ -30,6 +30,9 @@ public class DirectMessage {
     @Column(length = 10)
     private String chatMode; // "DIRECT" (real name shown) or "GHOST" (anonymous)
 
+    @Column(name = "thread_key", length = 64)
+    private String threadKey; // "DIRECT", "G2G", or "G2R_<initiatorId>_<targetId>"
+
     @Column(name = "deleted_by_sender")
     @Builder.Default
     private Boolean deletedBySender = false;
@@ -78,6 +81,11 @@ public class DirectMessage {
         } else {
             chatMode = chatMode.trim().toUpperCase();
         }
+        if (threadKey == null || threadKey.isBlank()) {
+            threadKey = "GHOST".equals(chatMode) ? "G2G" : "DIRECT";
+        } else {
+            threadKey = threadKey.trim().toUpperCase();
+        }
         if (deletedBySender == null) deletedBySender = false;
         if (deletedByReceiver == null) deletedByReceiver = false;
         if (isRead == null) isRead = false;
@@ -89,6 +97,11 @@ public class DirectMessage {
             chatMode = "DIRECT";
         } else {
             chatMode = chatMode.trim().toUpperCase();
+        }
+        if (threadKey == null || threadKey.isBlank()) {
+            threadKey = "GHOST".equals(chatMode) ? "G2G" : "DIRECT";
+        } else {
+            threadKey = threadKey.trim().toUpperCase();
         }
     }
 }

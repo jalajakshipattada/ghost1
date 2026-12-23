@@ -54,7 +54,9 @@ public class DirectMessageController {
         String chatMode,
         long unreadCount,
         boolean partnerOnline,
-        boolean lastMessageSentByMe
+        boolean lastMessageSentByMe,
+        String threadKey,
+        boolean partnerRealKnown
     ) {}
 
     // GET /api/dm/unread-count
@@ -78,18 +80,26 @@ public class DirectMessageController {
         ));
     }
 
-    // POST /api/dm/{userId}/read?mode=DIRECT or ?mode=GHOST
+    public ResponseEntity<?> markAsRead(Long userId, String mode) {
+        return markAsRead(userId, mode, null);
+    }
+
+    // POST /api/dm/{userId}/read?mode=DIRECT or ?mode=GHOST&threadKey=...
     @PostMapping("/{userId}/read")
     public ResponseEntity<?> markAsRead(
             @PathVariable Long userId,
-            @RequestParam(defaultValue = "DIRECT") String mode) {
+            @RequestParam(defaultValue = "DIRECT") String mode,
+            @RequestParam(required = false) String threadKey) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
         Long myId = userDetails.getId();
 
-        int marked = dmRepository.markMessagesAsRead(myId, userId, mode);
+        String cleanThreadKey = ChatReplyHelper.resolveDmThreadKey(mode, threadKey, myId, userId);
+        int marked = (threadKey != null && !threadKey.isBlank())
+                ? dmRepository.markMessagesAsReadByThread(myId, userId, mode, cleanThreadKey)
+                : dmRepository.markMessagesAsRead(myId, userId, mode);
         if (marked > 0) {
-            broadcastDmReadReceipt(myId, userId, mode);
+            broadcastDmReadReceipt(myId, userId, mode, cleanThreadKey);
         }
         return ResponseEntity.ok(Map.of("success", true, "markedCount", marked));
     }
@@ -124,24 +134,31 @@ public class DirectMessageController {
         boolean isTyping = body != null && Boolean.TRUE.equals(body.get("isTyping"));
         String rawMode = body != null && body.get("chatMode") != null ? body.get("chatMode").toString() : "DIRECT";
         String cleanMode = "GHOST".equalsIgnoreCase(rawMode) ? "GHOST" : "DIRECT";
-        boolean isGhost = "GHOST".equals(cleanMode);
+        String rawThreadKey = body != null && body.get("threadKey") != null ? body.get("threadKey").toString() : null;
+        String cleanThreadKey = ChatReplyHelper.resolveDmThreadKey(cleanMode, rawThreadKey, sender.getId(), partnerId);
+        boolean partnerKnowsReal = !"GHOST".equals(cleanMode)
+                || ChatReplyHelper.isInitiatorViewingTarget(cleanThreadKey, partnerId, sender.getId());
 
         Map<String, Object> typingPayload = new HashMap<>();
         typingPayload.put("action", "TYPING");
         typingPayload.put("senderId", sender.getId());
         typingPayload.put("isTyping", isTyping);
         typingPayload.put("chatMode", cleanMode);
-        typingPayload.put("displayName", ChatReplyHelper.resolveDmDisplayName(sender, isGhost));
+        typingPayload.put("threadKey", cleanThreadKey);
+        typingPayload.put("partnerRealKnown", partnerKnowsReal);
+        typingPayload.put("displayName", ChatReplyHelper.resolveDmDisplayNameForViewer(sender, partnerId, cleanMode, cleanThreadKey));
         messagingTemplate.convertAndSend("/topic/user/" + partnerId, (Object) typingPayload);
     }
 
-    private void broadcastDmReadReceipt(Long readerId, Long partnerId, String mode) {
+    private void broadcastDmReadReceipt(Long readerId, Long partnerId, String mode, String threadKey) {
         String cleanMode = (mode != null && mode.equalsIgnoreCase("GHOST")) ? "GHOST" : "DIRECT";
+        String cleanThreadKey = ChatReplyHelper.normalizeDmThreadKey(cleanMode, threadKey);
         Map<String, Object> receipt = new HashMap<>();
         receipt.put("action", "DM_READ");
         receipt.put("readerId", readerId);
         receipt.put("partnerId", partnerId);
         receipt.put("chatMode", cleanMode);
+        receipt.put("threadKey", cleanThreadKey);
         receipt.put("readAt", java.time.Instant.now().toString());
         messagingTemplate.convertAndSend("/topic/user/" + partnerId, (Object) receipt);
     }
@@ -166,29 +183,52 @@ public class DirectMessageController {
             } catch (Exception ignored) {}
         }
 
-        // Keep only the latest message per partner (hiding blocked partners)
-        Map<Long, DirectMessage> latestPerPartner = new LinkedHashMap<>();
+        // Keep the latest message per (partnerId, threadKey), hiding blocked partners
+        Map<String, DirectMessage> latestPerThread = new LinkedHashMap<>();
+        Map<Long, Set<String>> threadKeysPerPartner = new HashMap<>();
+        Map<String, Long> unreadPerThread = new HashMap<>();
         for (DirectMessage m : allMessages) {
             Long partnerId = m.getSender().getId().equals(myId) ? m.getReceiver().getId() : m.getSender().getId();
             if (blockedIds.contains(partnerId)) {
                 continue;
             }
-            latestPerPartner.putIfAbsent(partnerId, m);
+            String tKey = ChatReplyHelper.normalizeDmThreadKey(mode, m.getThreadKey());
+            String bucket = partnerId + "|" + tKey;
+            latestPerThread.putIfAbsent(bucket, m);
+            threadKeysPerPartner.computeIfAbsent(partnerId, k -> new HashSet<>()).add(tKey);
+            if (m.getReceiver() != null
+                    && myId.equals(m.getReceiver().getId())
+                    && !Boolean.TRUE.equals(m.getIsRead())) {
+                unreadPerThread.put(bucket, unreadPerThread.getOrDefault(bucket, 0L) + 1L);
+            }
         }
 
         List<InboxDto> inbox = new ArrayList<>();
-        for (Map.Entry<Long, DirectMessage> entry : latestPerPartner.entrySet()) {
-            Long partnerId = entry.getKey();
+        for (Map.Entry<String, DirectMessage> entry : latestPerThread.entrySet()) {
+            String bucket = entry.getKey();
             DirectMessage m = entry.getValue();
+            Long partnerId = m.getSender().getId().equals(myId) ? m.getReceiver().getId() : m.getSender().getId();
             User partner = m.getSender().getId().equals(partnerId) ? m.getSender() : m.getReceiver();
+            String msgThreadKey = ChatReplyHelper.normalizeDmThreadKey(mode, m.getThreadKey());
 
             boolean isGhostMode = "GHOST".equalsIgnoreCase(mode);
+            boolean viewerKnowsPartnerReal = !isGhostMode
+                    || ChatReplyHelper.isInitiatorViewingTarget(msgThreadKey, myId, partner.getId());
+
             String realName = (partner.getRealName() != null && !partner.getRealName().isBlank() && !partner.getRealName().equalsIgnoreCase("Student"))
-                    ? partner.getRealName()
+                    ? partner.getRealName().trim()
                     : partner.getGhostName();
+            String ghostName = (partner.getGhostName() != null && !partner.getGhostName().isBlank())
+                    ? partner.getGhostName().trim()
+                    : "Ghost";
             String profilePic = partner.getProfileImageUrl() != null ? partner.getProfileImageUrl() : "";
 
-            long unread = dmRepository.countUnreadMessagesFromPartner(myId, partnerId, mode);
+            boolean hasSplitGhostThreads = isGhostMode
+                    && (threadKeysPerPartner.getOrDefault(partnerId, Collections.emptySet()).size() > 1
+                            || msgThreadKey.startsWith("G2R_"));
+            long unread = hasSplitGhostThreads
+                    ? unreadPerThread.getOrDefault(bucket, 0L)
+                    : dmRepository.countUnreadMessagesFromPartner(myId, partnerId, mode);
 
             boolean isLockedForMe = TimeCapsuleHelper.isLockedForViewer(
                     m.getUnlockAt(),
@@ -198,10 +238,19 @@ public class DirectMessageController {
             String previewContent = isLockedForMe ? "\u23F3 Time Capsule" : m.getContent();
             String previewType = isLockedForMe ? TimeCapsuleHelper.CAPSULE_TYPE : m.getMessageType();
 
+            // Privacy rule: in G2R where viewer initiated targeting partner's real profile,
+            // return partner's Real Name as display label and NEVER send partner's Ghost Name.
+            String outGhostField = isGhostMode
+                    ? (viewerKnowsPartnerReal ? realName : ghostName)
+                    : ghostName;
+            String outRealField = isGhostMode
+                    ? (viewerKnowsPartnerReal ? realName : ghostName)
+                    : realName;
+
             inbox.add(new InboxDto(
                     partner.getId(),
-                    partner.getGhostName(),
-                    isGhostMode ? partner.getGhostName() : realName,
+                    outGhostField,
+                    outRealField,
                     isGhostMode ? "" : profilePic,
                     partner.getPrimarySection() != null ? partner.getPrimarySection().getName() : "",
                     partner.getGender(),
@@ -211,30 +260,45 @@ public class DirectMessageController {
                     m.getChatMode(),
                     unread,
                     presenceService != null && presenceService.isUserOnline(partnerId),
-                    m.getSender() != null && myId.equals(m.getSender().getId())
+                    m.getSender() != null && myId.equals(m.getSender().getId()),
+                    msgThreadKey,
+                    viewerKnowsPartnerReal
             ));
         }
 
         return ResponseEntity.ok(inbox);
     }
 
-    // GET /api/dm/{userId}?mode=DIRECT or ?mode=GHOST
+    public ResponseEntity<?> getHistory(Long userId, String mode) {
+        return getHistory(userId, mode, null);
+    }
+
+    // GET /api/dm/{userId}?mode=DIRECT or ?mode=GHOST&threadKey=...
     @GetMapping("/{userId}")
     public ResponseEntity<?> getHistory(
             @PathVariable Long userId,
-            @RequestParam(defaultValue = "DIRECT") String mode) {
+            @RequestParam(defaultValue = "DIRECT") String mode,
+            @RequestParam(required = false) String threadKey) {
 
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
         Long myId = userDetails.getId();
 
+        String cleanThreadKey = ChatReplyHelper.resolveDmThreadKey(mode, threadKey, myId, userId);
+
         // Mark messages as read automatically upon opening history
-        int marked = dmRepository.markMessagesAsRead(myId, userId, mode);
+        int marked = (threadKey != null && !threadKey.isBlank())
+                ? dmRepository.markMessagesAsReadByThread(myId, userId, mode, cleanThreadKey)
+                : dmRepository.markMessagesAsRead(myId, userId, mode);
         if (marked > 0) {
-            broadcastDmReadReceipt(myId, userId, mode);
+            broadcastDmReadReceipt(myId, userId, mode, cleanThreadKey);
         }
 
-        List<DirectMessage> history = dmRepository.findChatHistoryByMode(myId, userId, mode);
+        List<DirectMessage> rawHistory = dmRepository.findChatHistoryByMode(myId, userId, mode);
+        List<DirectMessage> history = rawHistory.stream()
+                .filter(m -> cleanThreadKey.equals(ChatReplyHelper.normalizeDmThreadKey(m.getChatMode(), m.getThreadKey())))
+                .toList();
+
         Map<Long, DirectMessage> historyById = new HashMap<>();
         for (DirectMessage dmItem : history) {
             if (dmItem.getId() != null) {
@@ -242,11 +306,15 @@ public class DirectMessageController {
             }
         }
 
+        boolean viewerKnowsPartnerReal = !"GHOST".equalsIgnoreCase(mode)
+                || ChatReplyHelper.isInitiatorViewingTarget(cleanThreadKey, myId, userId);
+
         Instant now = Instant.now();
         List<ChatResponsePayload> payloads = history.stream().map(m -> {
             boolean isGhost = "GHOST".equalsIgnoreCase(m.getChatMode()) || "GHOST".equalsIgnoreCase(mode);
+            String cleanMode = isGhost ? "GHOST" : "DIRECT";
             User sender = m.getSender();
-            String displayName = ChatReplyHelper.resolveDmDisplayName(sender, isGhost);
+            String displayName = ChatReplyHelper.resolveDmDisplayNameForViewer(sender, myId, cleanMode, cleanThreadKey);
             ChatResponsePayload.ChatResponsePayloadBuilder builder = ChatResponsePayload.builder()
                     .messageId(m.getId())
                     .senderId(sender.getId())
@@ -257,7 +325,9 @@ public class DirectMessageController {
                     .createdAt(m.getCreatedAt())
                     .isSeen(Boolean.TRUE.equals(m.getIsRead()))
                     .isMe(sender.getId().equals(myId))
-                    .chatMode(isGhost ? "GHOST" : "DIRECT");
+                    .chatMode(cleanMode)
+                    .threadKey(cleanThreadKey)
+                    .partnerRealKnown(viewerKnowsPartnerReal);
             TimeCapsuleHelper.applyCapsuleToBuilder(
                     builder,
                     m.getUnlockAt(),
@@ -267,18 +337,27 @@ public class DirectMessageController {
                     sender.getId(),
                     myId,
                     now);
-            com.ghostcommunity.backend.service.ChatReplyHelper.applyDirectReplyToBuilder(builder, m, isGhost, historyById);
+            com.ghostcommunity.backend.service.ChatReplyHelper.applyDirectReplyToBuilder(
+                    builder, m, isGhost, historyById, myId, cleanThreadKey);
             return builder.build();
         }).toList();
 
         return ResponseEntity.ok(payloads);
     }
 
-    // POST /api/dm/{userId}?mode=DIRECT or ?mode=GHOST
+    public ResponseEntity<?> sendMessage(
+            Long userId,
+            String mode,
+            Map<String, String> request) {
+        return sendMessage(userId, mode, null, request);
+    }
+
+    // POST /api/dm/{userId}?mode=DIRECT or ?mode=GHOST&threadKey=...
     @PostMapping("/{userId}")
     public ResponseEntity<?> sendMessage(
             @PathVariable Long userId,
             @RequestParam(defaultValue = "DIRECT") String mode,
+            @RequestParam(required = false) String threadKey,
             @RequestBody Map<String, String> request) {
 
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
@@ -294,9 +373,15 @@ public class DirectMessageController {
 
         String cleanMode = (mode != null && mode.equalsIgnoreCase("GHOST")) ? "GHOST" : "DIRECT";
         boolean isGhost = "GHOST".equalsIgnoreCase(cleanMode);
+        String rawThreadKey = (threadKey != null && !threadKey.isBlank())
+                ? threadKey
+                : (request != null ? request.get("threadKey") : null);
+        String cleanThreadKey = ChatReplyHelper.resolveDmThreadKey(cleanMode, rawThreadKey, sender.getId(), receiver.getId());
+
         Long requestedReplyId = com.ghostcommunity.backend.service.ChatReplyHelper.parseReplyId(request.get("replyToMessageId"));
+        Optional<DirectMessage> replyTargetOpt = requestedReplyId != null ? dmRepository.findById(requestedReplyId) : Optional.empty();
         var resolvedReply = com.ghostcommunity.backend.service.ChatReplyHelper.resolveDirectReply(
-                requestedReplyId != null ? dmRepository.findById(requestedReplyId) : Optional.empty(),
+                replyTargetOpt,
                 sender.getId(),
                 receiver.getId(),
                 isGhost,
@@ -321,6 +406,7 @@ public class DirectMessageController {
                 .content(request.get("content"))
                 .messageType(request.getOrDefault("messageType", "TEXT"))
                 .chatMode(cleanMode)
+                .threadKey(cleanThreadKey)
                 .replyToMessageId(resolvedReply.messageId())
                 .replyToSender(resolvedReply.sender())
                 .replyToPreview(resolvedReply.preview())
@@ -332,21 +418,32 @@ public class DirectMessageController {
 
         dmRepository.save(dm);
 
-        String senderDisplayName = ChatReplyHelper.resolveDmDisplayName(sender, isGhost);
         Instant now = Instant.now();
         String secName = sender.getPrimarySection() != null ? sender.getPrimarySection().getName() : "";
+        boolean isG2R = isGhost && cleanThreadKey.startsWith("G2R_");
+        boolean senderKnowsReceiverReal = !isGhost || ChatReplyHelper.isInitiatorViewingTarget(cleanThreadKey, sender.getId(), receiver.getId());
+        boolean receiverKnowsSenderReal = !isGhost || ChatReplyHelper.isInitiatorViewingTarget(cleanThreadKey, receiver.getId(), sender.getId());
+        String senderNameForSender = ChatReplyHelper.resolveDmDisplayNameForViewer(sender, sender.getId(), cleanMode, cleanThreadKey);
+        String senderNameForReceiver = ChatReplyHelper.resolveDmDisplayNameForViewer(sender, receiver.getId(), cleanMode, cleanThreadKey);
+
+        Map<Long, DirectMessage> replyById = new HashMap<>();
+        replyTargetOpt.ifPresent(orig -> {
+            if (orig.getId() != null) replyById.put(orig.getId(), orig);
+        });
 
         ChatResponsePayload senderPayload;
         if (dm.getUnlockAt() != null) {
             ChatResponsePayload.ChatResponsePayloadBuilder receiverBuilder = ChatResponsePayload.builder()
                     .messageId(dm.getId())
                     .senderId(sender.getId())
-                    .ghostName(senderDisplayName)
+                    .ghostName(senderNameForReceiver)
                     .primarySection(secName)
                     .gender(sender.getGender())
                     .createdAt(dm.getCreatedAt())
                     .isSeen(false)
                     .chatMode(cleanMode)
+                    .threadKey(cleanThreadKey)
+                    .partnerRealKnown(receiverKnowsSenderReal)
                     .replyToMessageId(dm.getReplyToMessageId())
                     .replyToSender(dm.getReplyToSender())
                     .replyToPreview(dm.getReplyToPreview())
@@ -360,18 +457,21 @@ public class DirectMessageController {
                     sender.getId(),
                     receiver.getId(),
                     now);
+            ChatReplyHelper.applyDirectReplyToBuilder(receiverBuilder, dm, isGhost, replyById, receiver.getId(), cleanThreadKey);
             ChatResponsePayload receiverPayload = receiverBuilder.build();
 
             ChatResponsePayload.ChatResponsePayloadBuilder senderBuilder = ChatResponsePayload.builder()
                     .messageId(dm.getId())
                     .senderId(sender.getId())
-                    .ghostName(senderDisplayName)
+                    .ghostName(senderNameForSender)
                     .primarySection(secName)
                     .gender(sender.getGender())
                     .createdAt(dm.getCreatedAt())
                     .isSeen(false)
                     .isMe(true)
                     .chatMode(cleanMode)
+                    .threadKey(cleanThreadKey)
+                    .partnerRealKnown(senderKnowsReceiverReal)
                     .replyToMessageId(dm.getReplyToMessageId())
                     .replyToSender(dm.getReplyToSender())
                     .replyToPreview(dm.getReplyToPreview())
@@ -385,53 +485,105 @@ public class DirectMessageController {
                     sender.getId(),
                     sender.getId(),
                     now);
+            ChatReplyHelper.applyDirectReplyToBuilder(senderBuilder, dm, isGhost, replyById, sender.getId(), cleanThreadKey);
             senderPayload = senderBuilder.build();
 
-            // Broadcast to each user's topic with viewer-specific capsule visibility (locked for receiver, visible for sender)
             messagingTemplate.convertAndSend("/topic/user/" + receiver.getId(), receiverPayload);
             if (!sender.getId().equals(receiver.getId())) {
                 messagingTemplate.convertAndSend("/topic/user/" + sender.getId(), senderPayload);
             }
         } else {
-            senderPayload = ChatResponsePayload.builder()
+            ChatResponsePayload.ChatResponsePayloadBuilder receiverBuilder = ChatResponsePayload.builder()
                     .messageId(dm.getId())
                     .senderId(sender.getId())
                     .content(dm.getContent())
                     .messageType(dm.getMessageType())
-                    .ghostName(senderDisplayName)
+                    .ghostName(senderNameForReceiver)
                     .primarySection(secName)
                     .gender(sender.getGender())
                     .createdAt(dm.getCreatedAt())
                     .isSeen(false)
                     .chatMode(cleanMode)
+                    .threadKey(cleanThreadKey)
+                    .partnerRealKnown(receiverKnowsSenderReal)
                     .replyToMessageId(dm.getReplyToMessageId())
                     .replyToSender(dm.getReplyToSender())
                     .replyToPreview(dm.getReplyToPreview())
-                    .replyToType(dm.getReplyToType())
-                    .build();
-            messagingTemplate.convertAndSend("/topic/user/" + receiver.getId(), senderPayload);
-            messagingTemplate.convertAndSend("/topic/user/" + sender.getId(), senderPayload);
+                    .replyToType(dm.getReplyToType());
+            ChatReplyHelper.applyDirectReplyToBuilder(receiverBuilder, dm, isGhost, replyById, receiver.getId(), cleanThreadKey);
+            ChatResponsePayload receiverPayload = receiverBuilder.build();
+
+            ChatResponsePayload.ChatResponsePayloadBuilder senderBuilder = ChatResponsePayload.builder()
+                    .messageId(dm.getId())
+                    .senderId(sender.getId())
+                    .content(dm.getContent())
+                    .messageType(dm.getMessageType())
+                    .ghostName(senderNameForSender)
+                    .primarySection(secName)
+                    .gender(sender.getGender())
+                    .createdAt(dm.getCreatedAt())
+                    .isSeen(false)
+                    .chatMode(cleanMode)
+                    .threadKey(cleanThreadKey)
+                    .partnerRealKnown(senderKnowsReceiverReal)
+                    .replyToMessageId(dm.getReplyToMessageId())
+                    .replyToSender(dm.getReplyToSender())
+                    .replyToPreview(dm.getReplyToPreview())
+                    .replyToType(dm.getReplyToType());
+            ChatReplyHelper.applyDirectReplyToBuilder(senderBuilder, dm, isGhost, replyById, sender.getId(), cleanThreadKey);
+            senderPayload = senderBuilder.build();
+
+            messagingTemplate.convertAndSend("/topic/user/" + receiver.getId(), receiverPayload);
+            if (!sender.getId().equals(receiver.getId())) {
+                messagingTemplate.convertAndSend("/topic/user/" + sender.getId(), senderPayload);
+            }
         }
 
         if (notificationService != null && !receiver.getId().equals(sender.getId())) {
             if (dm.getUnlockAt() != null) {
-                notificationService.notifyDirectCapsuleEvent(
-                        sender.getId(),
-                        receiver.getId(),
-                        senderDisplayName,
-                        cleanMode,
-                        dm.getMessageType(),
-                        dm.getCapsuleTitle(),
-                        dm.getUnlockAt(),
-                        false);
+                if (isG2R) {
+                    notificationService.notifyDirectCapsuleEvent(
+                            sender.getId(),
+                            receiver.getId(),
+                            senderNameForReceiver,
+                            cleanMode,
+                            dm.getMessageType(),
+                            dm.getCapsuleTitle(),
+                            dm.getUnlockAt(),
+                            false,
+                            cleanThreadKey,
+                            receiverKnowsSenderReal);
+                } else {
+                    notificationService.notifyDirectCapsuleEvent(
+                            sender.getId(),
+                            receiver.getId(),
+                            senderNameForReceiver,
+                            cleanMode,
+                            dm.getMessageType(),
+                            dm.getCapsuleTitle(),
+                            dm.getUnlockAt(),
+                            false);
+                }
             } else {
-                notificationService.notifyDirectMessage(
-                        sender.getId(),
-                        receiver.getId(),
-                        senderDisplayName,
-                        cleanMode,
-                        dm.getContent(),
-                        dm.getMessageType());
+                if (isG2R) {
+                    notificationService.notifyDirectMessage(
+                            sender.getId(),
+                            receiver.getId(),
+                            senderNameForReceiver,
+                            cleanMode,
+                            dm.getContent(),
+                            dm.getMessageType(),
+                            cleanThreadKey,
+                            receiverKnowsSenderReal);
+                } else {
+                    notificationService.notifyDirectMessage(
+                            sender.getId(),
+                            receiver.getId(),
+                            senderNameForReceiver,
+                            cleanMode,
+                            dm.getContent(),
+                            dm.getMessageType());
+                }
             }
         }
 
@@ -464,8 +616,12 @@ public class DirectMessageController {
         }
 
         boolean isGhost = "GHOST".equalsIgnoreCase(dm.getChatMode());
+        String cleanMode = isGhost ? "GHOST" : "DIRECT";
+        String msgThreadKey = ChatReplyHelper.normalizeDmThreadKey(cleanMode, dm.getThreadKey());
         User sender = dm.getSender();
-        String displayName = ChatReplyHelper.resolveDmDisplayName(sender, isGhost);
+        Long partnerId = sender.getId().equals(myId) ? dm.getReceiver().getId() : sender.getId();
+        boolean viewerKnowsReal = !isGhost || ChatReplyHelper.isInitiatorViewingTarget(msgThreadKey, myId, partnerId);
+        String displayName = ChatReplyHelper.resolveDmDisplayNameForViewer(sender, myId, cleanMode, msgThreadKey);
         ChatResponsePayload.ChatResponsePayloadBuilder builder = ChatResponsePayload.builder()
                 .action("CAPSULE_UNLOCK")
                 .messageId(dm.getId())
@@ -477,7 +633,9 @@ public class DirectMessageController {
                 .createdAt(dm.getCreatedAt())
                 .isSeen(Boolean.TRUE.equals(dm.getIsRead()))
                 .isMe(sender.getId().equals(myId))
-                .chatMode(isGhost ? "GHOST" : "DIRECT");
+                .chatMode(cleanMode)
+                .threadKey(msgThreadKey)
+                .partnerRealKnown(viewerKnowsReal);
         TimeCapsuleHelper.applyCapsuleToBuilder(
                 builder,
                 dm.getUnlockAt(),
@@ -487,20 +645,33 @@ public class DirectMessageController {
                 sender.getId(),
                 myId,
                 now);
-        com.ghostcommunity.backend.service.ChatReplyHelper.applyDirectReplyToBuilder(builder, dm, isGhost, Collections.emptyMap());
+        com.ghostcommunity.backend.service.ChatReplyHelper.applyDirectReplyToBuilder(
+                builder, dm, isGhost, Collections.emptyMap(), myId, msgThreadKey);
         return ResponseEntity.ok(builder.build());
     }
 
-    // POST /api/dm/{userId}/accept-reveal
+    public ResponseEntity<?> acceptReveal(Long userId) {
+        return acceptReveal(userId, null);
+    }
+
+    // POST /api/dm/{userId}/accept-reveal?threadKey=...
     @PostMapping("/{userId}/accept-reveal")
-    public ResponseEntity<?> acceptReveal(@PathVariable Long userId) {
+    public ResponseEntity<?> acceptReveal(
+            @PathVariable Long userId,
+            @RequestParam(required = false) String threadKey) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
         User me = userRepository.findById(userDetails.getId()).orElseThrow();
         User partner = userRepository.findById(userId).orElseThrow();
 
-        // 1. Convert all past GHOST messages to DIRECT
-        dmRepository.revealIdentities(me.getId(), partner.getId());
+        String originThreadKey = ChatReplyHelper.resolveDmThreadKey("GHOST", threadKey, me.getId(), partner.getId());
+
+        // 1. Convert GHOST messages in this thread to DIRECT
+        if (threadKey != null && !threadKey.isBlank()) {
+            dmRepository.revealIdentitiesByThread(me.getId(), partner.getId(), originThreadKey);
+        } else {
+            dmRepository.revealIdentities(me.getId(), partner.getId());
+        }
 
         // 2. Insert a SYSTEM message so both users see the milestone
         DirectMessage sysMsg = DirectMessage.builder()
@@ -509,6 +680,7 @@ public class DirectMessageController {
                 .content("Identities Revealed! " + me.getRealName() + " and " + partner.getRealName() + " can now see each other.")
                 .messageType("SYSTEM")
                 .chatMode("DIRECT")
+                .threadKey("DIRECT")
                 .build();
         dmRepository.save(sysMsg);
 
@@ -523,6 +695,8 @@ public class DirectMessageController {
                 .gender("")
                 .createdAt(sysMsg.getCreatedAt())
                 .chatMode("DIRECT")
+                .threadKey("DIRECT")
+                .originThreadKey(originThreadKey)
                 .build();
 
         messagingTemplate.convertAndSend("/topic/user/" + partner.getId(), payload);
@@ -538,13 +712,21 @@ public class DirectMessageController {
         return ResponseEntity.ok(payload);
     }
 
-    // POST /api/dm/{userId}/reject-reveal
+    public ResponseEntity<?> rejectReveal(Long userId) {
+        return rejectReveal(userId, null);
+    }
+
+    // POST /api/dm/{userId}/reject-reveal?threadKey=...
     @PostMapping("/{userId}/reject-reveal")
-    public ResponseEntity<?> rejectReveal(@PathVariable Long userId) {
+    public ResponseEntity<?> rejectReveal(
+            @PathVariable Long userId,
+            @RequestParam(required = false) String threadKey) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
         User me = userRepository.findById(userDetails.getId()).orElseThrow();
         User partner = userRepository.findById(userId).orElseThrow();
+
+        String cleanThreadKey = ChatReplyHelper.resolveDmThreadKey("GHOST", threadKey, me.getId(), partner.getId());
 
         // 1. Insert a SYSTEM message notifying that the reveal was declined so the REVEAL_REQUEST unread badge disappears
         DirectMessage sysMsg = DirectMessage.builder()
@@ -553,10 +735,12 @@ public class DirectMessageController {
                 .content("Identity reveal request was declined.")
                 .messageType("SYSTEM")
                 .chatMode("GHOST")
+                .threadKey(cleanThreadKey)
                 .build();
         dmRepository.save(sysMsg);
 
         // 2. Broadcast to WebSockets to force UI update for both users
+        boolean partnerKnowsMyReal = ChatReplyHelper.isInitiatorViewingTarget(cleanThreadKey, partner.getId(), me.getId());
         ChatResponsePayload payload = ChatResponsePayload.builder()
                 .messageId(sysMsg.getId())
                 .senderId(me.getId())
@@ -567,16 +751,19 @@ public class DirectMessageController {
                 .gender("")
                 .createdAt(sysMsg.getCreatedAt())
                 .chatMode("GHOST")
+                .threadKey(cleanThreadKey)
                 .build();
 
         messagingTemplate.convertAndSend("/topic/user/" + partner.getId(), payload);
         messagingTemplate.convertAndSend("/topic/user/" + me.getId(), payload);
 
         if (notificationService != null && !me.getId().equals(partner.getId())) {
-            String declinerGhost = (me.getGhostName() != null && !me.getGhostName().isBlank())
-                    ? me.getGhostName()
-                    : "Ghost";
-            notificationService.notifyIdentityRevealDeclined(me.getId(), partner.getId(), declinerGhost);
+            String declinerLabel = ChatReplyHelper.resolveDmDisplayNameForViewer(me, partner.getId(), "GHOST", cleanThreadKey);
+            if (cleanThreadKey.startsWith("G2R_")) {
+                notificationService.notifyIdentityRevealDeclined(me.getId(), partner.getId(), declinerLabel, cleanThreadKey, partnerKnowsMyReal);
+            } else {
+                notificationService.notifyIdentityRevealDeclined(me.getId(), partner.getId(), declinerLabel);
+            }
         }
 
         return ResponseEntity.ok(payload);
@@ -615,7 +802,8 @@ public class DirectMessageController {
 
             // Broadcast DELETE event via WebSocket to both sender and receiver
             String deleteMode = "GHOST".equalsIgnoreCase(m.getChatMode()) ? "GHOST" : "DIRECT";
-            String deleteJson = "{\"action\":\"DELETE\",\"messageId\":" + messageId + ",\"chatMode\":\"" + deleteMode + "\"}";
+            String deleteThreadKey = ChatReplyHelper.normalizeDmThreadKey(deleteMode, m.getThreadKey());
+            String deleteJson = "{\"action\":\"DELETE\",\"messageId\":" + messageId + ",\"chatMode\":\"" + deleteMode + "\",\"threadKey\":\"" + deleteThreadKey + "\"}";
             messagingTemplate.convertAndSend("/topic/user/" + myId, (Object) deleteJson);
             messagingTemplate.convertAndSend("/topic/user/" + partnerId, (Object) deleteJson);
 
@@ -640,18 +828,25 @@ public class DirectMessageController {
         }
     }
 
-    // DELETE /api/dm/{partnerId}/clear?mode=DIRECT|GHOST&forEveryone=true|false
-    // DELETE /api/dm/{partnerId}/clear?mode=DIRECT|GHOST
+    public ResponseEntity<?> clearChat(Long partnerId, String mode) {
+        return clearChat(partnerId, mode, null);
+    }
+
+    // DELETE /api/dm/{partnerId}/clear?mode=DIRECT|GHOST&threadKey=...
     @DeleteMapping("/{partnerId}/clear")
     public ResponseEntity<?> clearChat(
             @PathVariable Long partnerId,
-            @RequestParam(defaultValue = "DIRECT") String mode) {
+            @RequestParam(defaultValue = "DIRECT") String mode,
+            @RequestParam(required = false) String threadKey) {
 
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
         Long myId = userDetails.getId();
 
-        List<DirectMessage> messages = dmRepository.findAllMessagesBetweenUsers(myId, partnerId, mode);
+        String cleanThreadKey = ChatReplyHelper.resolveDmThreadKey(mode, threadKey, myId, partnerId);
+        List<DirectMessage> messages = (threadKey != null && !threadKey.isBlank())
+                ? dmRepository.findAllMessagesBetweenUsersByThread(myId, partnerId, mode, cleanThreadKey)
+                : dmRepository.findAllMessagesBetweenUsers(myId, partnerId, mode);
 
         // Always Clear for me only: mark all as deleted for current user
         List<DirectMessage> toDelete = new ArrayList<>();
@@ -721,37 +916,53 @@ public class DirectMessageController {
         dm.setReactionsJson(serializeUserReactions(userReactions));
         dmRepository.save(dm);
 
+        String cleanMode = "GHOST".equalsIgnoreCase(dm.getChatMode()) ? "GHOST" : "DIRECT";
+        String msgThreadKey = ChatReplyHelper.normalizeDmThreadKey(cleanMode, dm.getThreadKey());
         Map<String, Long> emojiCounts = aggregateEmojiCounts(userReactions);
         Map<String, Object> payload = new HashMap<>();
         payload.put("action", "REACTION");
         payload.put("messageId", dm.getId());
         payload.put("reactions", emojiCounts);
-        payload.put("chatMode", "GHOST".equalsIgnoreCase(dm.getChatMode()) ? "GHOST" : "DIRECT");
+        payload.put("chatMode", cleanMode);
+        payload.put("threadKey", msgThreadKey);
 
         Long partnerId = isSender ? dm.getReceiver().getId() : dm.getSender().getId();
         messagingTemplate.convertAndSend("/topic/user/" + user.getId(), (Object) payload);
         messagingTemplate.convertAndSend("/topic/user/" + partnerId, (Object) payload);
 
         if (notificationService != null && addedOrUpdated && !isSender) {
-            boolean isGhost = "GHOST".equalsIgnoreCase(dm.getChatMode());
-            String cleanMode = isGhost ? "GHOST" : "DIRECT";
-            String reactorName = isGhost
-                    ? (user.getGhostName() != null && !user.getGhostName().isBlank() ? user.getGhostName() : "Ghost")
-                    : (user.getRealName() != null && !user.getRealName().isBlank() && !user.getRealName().equalsIgnoreCase("Student")
-                            ? user.getRealName()
-                            : user.getGhostName());
+            boolean isGhost = "GHOST".equals(cleanMode);
+            Long authorId = dm.getSender().getId();
+            boolean authorKnowsReactorReal = !isGhost
+                    || ChatReplyHelper.isInitiatorViewingTarget(msgThreadKey, authorId, user.getId());
+            String reactorName = ChatReplyHelper.resolveDmDisplayNameForViewer(user, authorId, cleanMode, msgThreadKey);
 
             boolean isLockedCapsule = TimeCapsuleHelper.isLockedForAll(dm.getUnlockAt(), Instant.now());
-            notificationService.notifyMessageReaction(
-                    cleanMode,
-                    dm.getSender().getId(),
-                    user.getId(),
-                    reactorName,
-                    emoji,
-                    isLockedCapsule ? null : dm.getContent(),
-                    isLockedCapsule ? TimeCapsuleHelper.CAPSULE_TYPE : dm.getMessageType(),
-                    user.getId(),
-                    null);
+            if (isGhost && msgThreadKey.startsWith("G2R_")) {
+                notificationService.notifyMessageReaction(
+                        cleanMode,
+                        authorId,
+                        user.getId(),
+                        reactorName,
+                        emoji,
+                        isLockedCapsule ? null : dm.getContent(),
+                        isLockedCapsule ? TimeCapsuleHelper.CAPSULE_TYPE : dm.getMessageType(),
+                        user.getId(),
+                        null,
+                        msgThreadKey,
+                        authorKnowsReactorReal);
+            } else {
+                notificationService.notifyMessageReaction(
+                        cleanMode,
+                        authorId,
+                        user.getId(),
+                        reactorName,
+                        emoji,
+                        isLockedCapsule ? null : dm.getContent(),
+                        isLockedCapsule ? TimeCapsuleHelper.CAPSULE_TYPE : dm.getMessageType(),
+                        user.getId(),
+                        null);
+            }
         }
 
         return ResponseEntity.ok(payload);

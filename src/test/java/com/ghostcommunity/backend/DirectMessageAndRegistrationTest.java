@@ -557,4 +557,102 @@ class DirectMessageAndRegistrationTest {
         assertTrue(recvList.get(0).toString().contains("lastMessageSentByMe=false"));
         assertTrue(recvList.get(0).toString().contains("unreadCount=1"));
     }
+
+    @Test
+    void testGhostToRealThreadIsolatesIdentitiesAndNeverLeaksPartnerGhostName() {
+        // 1. currentUser (1, Alice Smith / PhantomFox) initiates Ghost chat targeting partnerUser (2, Dhanush R / Jannu) via Real Profile ("G2R")
+        when(dmRepository.save(any(DirectMessage.class))).thenAnswer(inv -> {
+            DirectMessage m = inv.getArgument(0);
+            m.setId(801L);
+            m.setCreatedAt(LocalDateTime.now());
+            return m;
+        });
+        ResponseEntity<?> sendResp = dmController.sendMessage(
+                2L,
+                "GHOST",
+                "G2R",
+                Map.of("content", "Secret hi to Dhanush", "messageType", "TEXT")
+        );
+        assertEquals(HttpStatus.OK, sendResp.getStatusCode());
+        com.ghostcommunity.backend.payload.ChatResponsePayload sentPayload =
+                (com.ghostcommunity.backend.payload.ChatResponsePayload) sendResp.getBody();
+        assertNotNull(sentPayload);
+        assertEquals("G2R_1_2", sentPayload.getThreadKey());
+        assertEquals(Boolean.TRUE, sentPayload.getPartnerRealKnown());
+        // WebSocket broadcast to partnerUser (2) must show Alice's Ghost name ("ShadowAlice"), never "Alice Smith"
+        verify(messagingTemplate).convertAndSend(
+                eq("/topic/user/2"),
+                argThat((Object p) -> p instanceof com.ghostcommunity.backend.payload.ChatResponsePayload payload
+                        && "ShadowAlice".equals(payload.getGhostName())
+                        && "G2R_1_2".equals(payload.getThreadKey())
+                        && Boolean.FALSE.equals(payload.getPartnerRealKnown()))
+        );
+
+        // 2. When Dhanush (partnerUser=2) replies inside G2R_1_2, Alice (1) sees "Dhanush R" in history & never "Jannu"
+        DirectMessage g2rMsg = DirectMessage.builder()
+                .id(802L)
+                .sender(partnerUser)
+                .receiver(currentUser)
+                .content("Who is this?")
+                .chatMode("GHOST")
+                .threadKey("G2R_1_2")
+                .createdAt(LocalDateTime.now())
+                .build();
+        DirectMessage g2gMsg = DirectMessage.builder()
+                .id(803L)
+                .sender(partnerUser)
+                .receiver(currentUser)
+                .content("Saw your ghost post!")
+                .chatMode("GHOST")
+                .threadKey("G2G")
+                .createdAt(LocalDateTime.now().minusMinutes(1))
+                .build();
+        DirectMessage reverseG2rMsg = DirectMessage.builder()
+                .id(804L)
+                .sender(partnerUser)
+                .receiver(currentUser)
+                .content("Secret from Dhanush to Alice")
+                .chatMode("GHOST")
+                .threadKey("G2R_2_1")
+                .createdAt(LocalDateTime.now().minusMinutes(2))
+                .build();
+
+        when(dmRepository.findAllUserMessagesByMode(1L, "GHOST"))
+                .thenReturn(List.of(g2rMsg, g2gMsg, reverseG2rMsg));
+
+        ResponseEntity<?> inboxResp = dmController.getInbox("GHOST");
+        List<?> inbox = (List<?>) inboxResp.getBody();
+        assertNotNull(inbox);
+        // Must stay 3 separate Ghost inbox boxes (G2R_1_2, G2G, G2R_2_1)
+        assertEquals(3, inbox.size());
+
+        String g2rEntry = inbox.get(0).toString();
+        assertTrue(g2rEntry.contains("threadKey=G2R_1_2"));
+        assertTrue(g2rEntry.contains("partnerRealKnown=true"));
+        assertTrue(g2rEntry.contains("partnerGhostName=Dhanush R"));
+        assertFalse(g2rEntry.contains("Jannu")); // Never leaks Dhanush's Ghost Name in G2R_1_2!
+
+        String g2gEntry = inbox.get(1).toString();
+        assertTrue(g2gEntry.contains("threadKey=G2G"));
+        assertTrue(g2gEntry.contains("partnerRealKnown=false"));
+        assertTrue(g2gEntry.contains("partnerGhostName=Jannu"));
+
+        String revEntry = inbox.get(2).toString();
+        assertTrue(revEntry.contains("threadKey=G2R_2_1"));
+        assertTrue(revEntry.contains("partnerRealKnown=false"));
+        assertTrue(revEntry.contains("partnerGhostName=Jannu"));
+
+        // 3. History for G2R_1_2 only includes G2R_1_2 messages and resolves partner label as "Dhanush R"
+        when(dmRepository.findChatHistoryByMode(1L, 2L, "GHOST"))
+                .thenReturn(List.of(g2rMsg, g2gMsg, reverseG2rMsg));
+        ResponseEntity<?> histResp = dmController.getHistory(2L, "GHOST", "G2R_1_2");
+        List<?> hist = (List<?>) histResp.getBody();
+        assertNotNull(hist);
+        assertEquals(1, hist.size());
+        com.ghostcommunity.backend.payload.ChatResponsePayload histItem =
+                (com.ghostcommunity.backend.payload.ChatResponsePayload) hist.get(0);
+        assertEquals("Dhanush R", histItem.getGhostName());
+        assertEquals("G2R_1_2", histItem.getThreadKey());
+        assertEquals(Boolean.TRUE, histItem.getPartnerRealKnown());
+    }
 }

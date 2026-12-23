@@ -28,6 +28,9 @@ public class ChatResponsePayload {
     private Boolean isMe;
     private Boolean isAdmin;
     private String chatMode;       // "DIRECT" or "GHOST" for 1-on-1 DMs
+    private String threadKey;      // "DIRECT", "G2G", or "G2R_<initiatorId>_<targetId>"
+    private String originThreadKey;
+    private Boolean partnerRealKnown;
     private Long replyToMessageId;
     private String replyToSender;
     private String replyToPreview;

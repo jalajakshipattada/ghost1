@@ -135,20 +135,26 @@ public class CapsuleUnlockScheduler {
 
                 boolean isGhost = "GHOST".equalsIgnoreCase(dm.getChatMode());
                 String cleanMode = isGhost ? "GHOST" : "DIRECT";
-                String displayName = ChatReplyHelper.resolveDmDisplayName(sender, isGhost);
+                String threadKey = ChatReplyHelper.normalizeDmThreadKey(cleanMode, dm.getThreadKey());
+                boolean receiverKnowsReal = !isGhost
+                        || ChatReplyHelper.isInitiatorViewingTarget(threadKey, receiver.getId(), sender.getId());
+                String receiverDisplayName = ChatReplyHelper.resolveDmDisplayNameForViewer(sender, receiver.getId(), cleanMode, threadKey);
+                String senderDisplayName = ChatReplyHelper.resolveDmDisplayNameForViewer(sender, sender.getId(), cleanMode, threadKey);
 
-                ChatResponsePayload.ChatResponsePayloadBuilder builder = ChatResponsePayload.builder()
+                ChatResponsePayload.ChatResponsePayloadBuilder receiverBuilder = ChatResponsePayload.builder()
                         .action("CAPSULE_UNLOCK")
                         .messageId(dm.getId())
                         .senderId(sender.getId())
-                        .ghostName(displayName)
+                        .ghostName(receiverDisplayName)
                         .primarySection(sender.getPrimarySection() != null ? sender.getPrimarySection().getName() : "")
                         .gender(sender.getGender())
                         .createdAt(dm.getCreatedAt())
                         .isSeen(Boolean.TRUE.equals(dm.getIsRead()))
-                        .chatMode(cleanMode);
+                        .chatMode(cleanMode)
+                        .threadKey(threadKey)
+                        .partnerRealKnown(receiverKnowsReal);
                 TimeCapsuleHelper.applyCapsuleToBuilder(
-                        builder,
+                        receiverBuilder,
                         dm.getUnlockAt(),
                         dm.getCapsuleTitle(),
                         dm.getContent(),
@@ -156,23 +162,61 @@ public class CapsuleUnlockScheduler {
                         sender.getId(),
                         null,
                         now);
-                ChatResponsePayload payload = builder.build();
+                ChatResponsePayload receiverPayload = receiverBuilder.build();
+                messagingTemplate.convertAndSend("/topic/user/" + receiver.getId(), receiverPayload);
 
-                messagingTemplate.convertAndSend("/topic/user/" + receiver.getId(), payload);
                 if (!sender.getId().equals(receiver.getId())) {
-                    messagingTemplate.convertAndSend("/topic/user/" + sender.getId(), payload);
+                    boolean senderKnowsReal = !isGhost
+                            || ChatReplyHelper.isInitiatorViewingTarget(threadKey, sender.getId(), receiver.getId());
+                    ChatResponsePayload.ChatResponsePayloadBuilder senderBuilder = ChatResponsePayload.builder()
+                            .action("CAPSULE_UNLOCK")
+                            .messageId(dm.getId())
+                            .senderId(sender.getId())
+                            .ghostName(senderDisplayName)
+                            .primarySection(sender.getPrimarySection() != null ? sender.getPrimarySection().getName() : "")
+                            .gender(sender.getGender())
+                            .createdAt(dm.getCreatedAt())
+                            .isSeen(Boolean.TRUE.equals(dm.getIsRead()))
+                            .isMe(true)
+                            .chatMode(cleanMode)
+                            .threadKey(threadKey)
+                            .partnerRealKnown(senderKnowsReal);
+                    TimeCapsuleHelper.applyCapsuleToBuilder(
+                            senderBuilder,
+                            dm.getUnlockAt(),
+                            dm.getCapsuleTitle(),
+                            dm.getContent(),
+                            dm.getMessageType(),
+                            sender.getId(),
+                            sender.getId(),
+                            now);
+                    messagingTemplate.convertAndSend("/topic/user/" + sender.getId(), senderBuilder.build());
                 }
 
                 if (notificationService != null && !sender.getId().equals(receiver.getId())) {
-                    notificationService.notifyDirectCapsuleEvent(
-                            sender.getId(),
-                            receiver.getId(),
-                            displayName,
-                            cleanMode,
-                            dm.getMessageType(),
-                            dm.getCapsuleTitle(),
-                            dm.getUnlockAt(),
-                            true);
+                    if (isGhost && threadKey.startsWith("G2R_")) {
+                        notificationService.notifyDirectCapsuleEvent(
+                                sender.getId(),
+                                receiver.getId(),
+                                receiverDisplayName,
+                                cleanMode,
+                                dm.getMessageType(),
+                                dm.getCapsuleTitle(),
+                                dm.getUnlockAt(),
+                                true,
+                                threadKey,
+                                receiverKnowsReal);
+                    } else {
+                        notificationService.notifyDirectCapsuleEvent(
+                                sender.getId(),
+                                receiver.getId(),
+                                receiverDisplayName,
+                                cleanMode,
+                                dm.getMessageType(),
+                                dm.getCapsuleTitle(),
+                                dm.getUnlockAt(),
+                                true);
+                    }
                 }
             } catch (Exception e) {
                 log.warn("Failed to unlock DM capsule {}: {}", dm.getId(), e.getMessage());

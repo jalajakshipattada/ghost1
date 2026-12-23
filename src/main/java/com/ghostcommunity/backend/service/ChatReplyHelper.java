@@ -118,6 +118,96 @@ public final class ChatReplyHelper {
     }
 
     /**
+     * Resolves canonical threadKey ("DIRECT", "G2G", or "G2R_<initiatorId>_<targetId>")
+     * while verifying any supplied G2R key belongs strictly to {myId, partnerId}.
+     */
+    public static String resolveDmThreadKey(String mode, String rawThreadKey, Long myId, Long partnerId) {
+        if (!"GHOST".equalsIgnoreCase(mode)) {
+            return "DIRECT";
+        }
+        if (rawThreadKey == null || rawThreadKey.isBlank()) {
+            return "G2G";
+        }
+        String trimmed = rawThreadKey.trim().toUpperCase();
+        if ("G2G".equals(trimmed)) {
+            return "G2G";
+        }
+        if ("G2R".equals(trimmed)) {
+            if (myId != null && partnerId != null) {
+                return "G2R_" + myId + "_" + partnerId;
+            }
+            return "G2G";
+        }
+        if (trimmed.startsWith("G2R_")) {
+            String[] parts = trimmed.split("_");
+            if (parts.length == 3 && myId != null && partnerId != null) {
+                try {
+                    long initId = Long.parseLong(parts[1]);
+                    long tgtId = Long.parseLong(parts[2]);
+                    boolean matchesPair = (initId == myId && tgtId == partnerId)
+                            || (initId == partnerId && tgtId == myId);
+                    if (matchesPair) {
+                        return "G2R_" + initId + "_" + tgtId;
+                    }
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        return "G2G";
+    }
+
+    public static String normalizeDmThreadKey(String chatMode, String storedThreadKey) {
+        if (!"GHOST".equalsIgnoreCase(chatMode)) {
+            return "DIRECT";
+        }
+        if (storedThreadKey == null || storedThreadKey.isBlank()) {
+            return "G2G";
+        }
+        return storedThreadKey.trim().toUpperCase();
+    }
+
+    /**
+     * Returns true iff [threadKey] is a Ghost-to-Real thread initiated by [viewerId]
+     * specifically targeting [targetId]'s known real profile.
+     */
+    public static boolean isInitiatorViewingTarget(String threadKey, Long viewerId, Long targetId) {
+        if (threadKey == null || viewerId == null || targetId == null) {
+            return false;
+        }
+        String upper = threadKey.trim().toUpperCase();
+        if (!upper.startsWith("G2R_")) {
+            return false;
+        }
+        String[] parts = upper.split("_");
+        if (parts.length != 3) {
+            return false;
+        }
+        try {
+            long initId = Long.parseLong(parts[1]);
+            long tgtId = Long.parseLong(parts[2]);
+            return initId == viewerId && tgtId == targetId;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Resolves how [sender] appears to [viewerId] in channel ([mode], [threadKey]):
+     * - DIRECT -> Real Name
+     * - G2R where viewerId initiated targeting sender -> sender's Real Name (never leaks sender's Ghost Name)
+     * - Otherwise GHOST -> sender's Ghost Name (never leaks sender's Real Name)
+     */
+    public static String resolveDmDisplayNameForViewer(User sender, Long viewerId, String mode, String threadKey) {
+        boolean isGhost = "GHOST".equalsIgnoreCase(mode);
+        if (!isGhost) {
+            return resolveDmDisplayName(sender, false);
+        }
+        if (sender != null && sender.getId() != null && isInitiatorViewingTarget(threadKey, viewerId, sender.getId())) {
+            return resolveDmDisplayName(sender, false);
+        }
+        return resolveDmDisplayName(sender, true);
+    }
+
+    /**
      * Enriches a history response item with stored reply metadata, refreshing the quoted
      * sender name from the live referenced message if present in the fetched history map
      * so profile name updates reflect on quoted replies too.
@@ -154,6 +244,17 @@ public final class ChatReplyHelper {
             boolean isGhostMode,
             Map<Long, DirectMessage> byId
     ) {
+        applyDirectReplyToBuilder(builder, dm, isGhostMode, byId, null, null);
+    }
+
+    public static void applyDirectReplyToBuilder(
+            ChatResponsePayload.ChatResponsePayloadBuilder builder,
+            DirectMessage dm,
+            boolean isGhostMode,
+            Map<Long, DirectMessage> byId,
+            Long viewerId,
+            String threadKey
+    ) {
         if (dm == null || (dm.getReplyToMessageId() == null && dm.getReplyToPreview() == null)) {
             return;
         }
@@ -163,7 +264,12 @@ public final class ChatReplyHelper {
         if (dm.getReplyToMessageId() != null && byId != null) {
             DirectMessage original = byId.get(dm.getReplyToMessageId());
             if (original != null) {
-                sender = resolveDmDisplayName(original.getSender(), isGhostMode);
+                sender = resolveDmDisplayNameForViewer(
+                        original.getSender(),
+                        viewerId,
+                        isGhostMode ? "GHOST" : "DIRECT",
+                        threadKey
+                );
                 boolean locked = TimeCapsuleHelper.isLockedForAll(original.getUnlockAt(), java.time.Instant.now());
                 type = locked ? TimeCapsuleHelper.CAPSULE_TYPE : normalizeType(original.getMessageType());
                 preview = locked ? "\u23F3 Time Capsule" : formatPreview(original.getContent(), type);

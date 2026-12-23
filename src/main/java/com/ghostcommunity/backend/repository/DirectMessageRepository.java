@@ -52,6 +52,19 @@ public interface DirectMessageRepository extends JpaRepository<DirectMessage, Lo
     @Query("UPDATE DirectMessage m SET m.isRead = true WHERE m.receiver.id = :myId AND m.sender.id = :partnerId AND UPPER(COALESCE(m.chatMode, 'DIRECT')) = UPPER(:mode) AND (m.isRead = false OR m.isRead IS NULL)")
     int markMessagesAsRead(@Param("myId") Long myId, @Param("partnerId") Long userId, @Param("mode") String mode);
 
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("UPDATE DirectMessage m SET m.isRead = true WHERE m.receiver.id = :myId AND m.sender.id = :partnerId AND UPPER(COALESCE(m.chatMode, 'DIRECT')) = UPPER(:mode) AND (m.isRead = false OR m.isRead IS NULL) AND ((UPPER(:threadKey) = 'G2G' AND (m.threadKey IS NULL OR m.threadKey = '' OR UPPER(m.threadKey) = 'G2G')) OR (UPPER(:threadKey) = 'DIRECT' AND (m.threadKey IS NULL OR m.threadKey = '' OR UPPER(m.threadKey) = 'DIRECT')) OR UPPER(m.threadKey) = UPPER(:threadKey))")
+    int markMessagesAsReadByThread(@Param("myId") Long myId, @Param("partnerId") Long userId, @Param("mode") String mode, @Param("threadKey") String threadKey);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("UPDATE DirectMessage m SET m.chatMode = 'DIRECT', m.threadKey = 'DIRECT' WHERE ((m.sender.id = :user1 AND m.receiver.id = :user2) OR (m.sender.id = :user2 AND m.receiver.id = :user1)) AND UPPER(m.chatMode) = 'GHOST' AND ((UPPER(:threadKey) = 'G2G' AND (m.threadKey IS NULL OR m.threadKey = '' OR UPPER(m.threadKey) = 'G2G')) OR UPPER(m.threadKey) = UPPER(:threadKey))")
+    void revealIdentitiesByThread(@Param("user1") Long user1, @Param("user2") Long user2, @Param("threadKey") String threadKey);
+
+    @Query("SELECT m FROM DirectMessage m WHERE ((m.sender.id = :user1 AND m.receiver.id = :user2) OR (m.sender.id = :user2 AND m.receiver.id = :user1)) AND UPPER(COALESCE(m.chatMode, 'DIRECT')) = UPPER(:mode) AND ((UPPER(:threadKey) = 'G2G' AND (m.threadKey IS NULL OR m.threadKey = '' OR UPPER(m.threadKey) = 'G2G')) OR (UPPER(:threadKey) = 'DIRECT' AND (m.threadKey IS NULL OR m.threadKey = '' OR UPPER(m.threadKey) = 'DIRECT')) OR UPPER(m.threadKey) = UPPER(:threadKey))")
+    List<DirectMessage> findAllMessagesBetweenUsersByThread(@Param("user1") Long user1, @Param("user2") Long user2, @Param("mode") String mode, @Param("threadKey") String threadKey);
+
     @Query("SELECT m FROM DirectMessage m LEFT JOIN FETCH m.sender LEFT JOIN FETCH m.receiver WHERE m.unlockAt IS NOT NULL AND m.unlockAt <= :now AND (m.capsuleUnlockedNotified = false OR m.capsuleUnlockedNotified IS NULL)")
     List<DirectMessage> findDueDmCapsules(@Param("now") java.time.Instant now);
 }

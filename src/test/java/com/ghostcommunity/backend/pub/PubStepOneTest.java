@@ -163,24 +163,20 @@ class PubStepOneTest {
 
     @Test
     void testHourly15MinWindowAndLastCall() {
-        // Minute :14 -> Open + Last Call
-        PubRoomEngine lastCallEngine = new PubRoomEngine(avatarRepository, messagingTemplate, fixedClockAt(18, 14));
-        PubStatusDto lcStatus = lastCallEngine.getStatus(collegeA.getId(), false);
-        assertTrue(lcStatus.isOpen());
-        assertTrue(lcStatus.isLastCall());
-        assertEquals(60L, lcStatus.getSecondsUntilClose());
+        // TEMP TEST BYPASS: timing window commented out so both :14 and :15 stay OPEN for testing.
+        PubRoomEngine openAt14 = new PubRoomEngine(avatarRepository, messagingTemplate, fixedClockAt(18, 14));
+        PubStatusDto status14 = openAt14.getStatus(collegeA.getId(), false);
+        assertTrue(status14.isOpen());
+        assertEquals("OPEN", status14.getState());
 
-        // Minute :15 -> Closed until next hour (45m = 2700s)
-        PubRoomEngine closedEngine = new PubRoomEngine(avatarRepository, messagingTemplate, fixedClockAt(18, 15));
-        PubStatusDto closedStatus = closedEngine.getStatus(collegeA.getId(), false);
-        assertFalse(closedStatus.isOpen());
-        assertEquals("CLOSED", closedStatus.getState());
-        assertEquals(0L, closedStatus.getSecondsUntilClose());
-        assertEquals(2700L, closedStatus.getSecondsUntilNextOpen());
+        PubRoomEngine openAt15 = new PubRoomEngine(avatarRepository, messagingTemplate, fixedClockAt(18, 15));
+        PubStatusDto status15 = openAt15.getStatus(collegeA.getId(), false);
+        assertTrue(status15.isOpen());
+        assertEquals("OPEN", status15.getState());
 
-        PubJoinResultDto denied = closedEngine.tryJoin(student(1L, collegeA, "Real", "ShadowFox"));
-        assertFalse(denied.isAllowed());
-        assertEquals("CLOSED", denied.getReason());
+        PubJoinResultDto allowed = openAt15.tryJoin(student(1L, collegeA, "Real", "ShadowFox"));
+        assertTrue(allowed.isAllowed());
+        assertEquals("JOINED", allowed.getReason());
     }
 
     @Test

@@ -96,12 +96,14 @@ public class PubSchedulerService {
 
     @Scheduled(cron = "0 14 * * * *", zone = "Asia/Kolkata")
     public void onLastCall() {
-        roomEngine.broadcastLastCallForOpenRooms();
+        // TEMP TEST BYPASS: keep Ghost Pub open for testing anytime.
+        // roomEngine.broadcastLastCallForOpenRooms();
     }
 
     @Scheduled(cron = "0 15 * * * *", zone = "Asia/Kolkata")
     public void onHourlyClose() {
-        roomEngine.closeAllRoomsAndNotify();
+        // TEMP TEST BYPASS: keep Ghost Pub open for testing anytime.
+        // roomEngine.closeAllRoomsAndNotify();
     }
 
     @Scheduled(fixedRate = 100)

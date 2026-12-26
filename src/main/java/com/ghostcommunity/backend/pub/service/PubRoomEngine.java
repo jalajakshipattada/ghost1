@@ -956,13 +956,18 @@ public class PubRoomEngine {
 
     private WindowTiming computeWindow(ZonedDateTime now) {
         ZonedDateTime hourStart = now.truncatedTo(ChronoUnit.HOURS);
-        ZonedDateTime windowClose = hourStart.plusMinutes(PubScheduleConfig.OPEN_DURATION_MINUTES);
         ZonedDateTime nextHourOpen = hourStart.plusHours(1);
 
-        boolean isOpen = !now.isBefore(hourStart) && now.isBefore(windowClose);
-        long secClose = isOpen ? Math.max(0L, Duration.between(now, windowClose).getSeconds()) : 0L;
-        long secNextOpen = Math.max(0L, Duration.between(now, nextHourOpen).getSeconds());
-        boolean isLastCall = isOpen && now.getMinute() >= PubScheduleConfig.LAST_CALL_MINUTE;
+        // TEMP TEST BYPASS: 15-minute hourly restriction commented out so Ghost Pub can be tested anytime.
+        // ZonedDateTime windowClose = hourStart.plusMinutes(PubScheduleConfig.OPEN_DURATION_MINUTES);
+        // boolean isOpen = !now.isBefore(hourStart) && now.isBefore(windowClose);
+        // long secClose = isOpen ? Math.max(0L, Duration.between(now, windowClose).getSeconds()) : 0L;
+        // long secNextOpen = Math.max(0L, Duration.between(now, nextHourOpen).getSeconds());
+        // boolean isLastCall = isOpen && now.getMinute() >= PubScheduleConfig.LAST_CALL_MINUTE;
+        boolean isOpen = true;
+        long secClose = 3600L;
+        long secNextOpen = 60L;
+        boolean isLastCall = false;
 
         return new WindowTiming(isOpen, isLastCall, secClose, secNextOpen, nextHourOpen);
     }

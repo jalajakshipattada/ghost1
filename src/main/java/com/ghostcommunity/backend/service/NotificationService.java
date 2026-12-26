@@ -375,7 +375,11 @@ public class NotificationService {
         }
         data.put("partnerRealKnown", String.valueOf(!isGhost || partnerRealKnown));
 
-        deliverToUsers(List.of(receiver), type, title, body, String.valueOf(senderId), cleanMode, display, data);
+        if (isRevealReq) {
+            deliverToUsers(List.of(receiver), type, title, body, String.valueOf(senderId), cleanMode, display, data);
+        } else {
+            deliverPushOnly(List.of(receiver), type, title, body, String.valueOf(senderId), data);
+        }
     }
 
     @Async
@@ -460,7 +464,7 @@ public class NotificationService {
         data.put("sectionName", sec);
         data.put("senderName", ghost);
 
-        deliverToUsers(recipients, "SECTION_CHAT", title, body, String.valueOf(sectionId), "SECTION", ghost, data);
+        deliverCommunityChatMessage(recipients, "SECTION_CHAT", title, body, String.valueOf(sectionId), "SECTION", ghost, data);
     }
 
     /**
@@ -501,7 +505,7 @@ public class NotificationService {
         data.put("senderName", ghost);
         data.put("storyEvent", "STARTED");
 
-        deliverToUsers(recipients, "SECTION_CHAT", title, body, String.valueOf(sectionId), "SECTION", ghost, data);
+        deliverCommunityChatMessage(recipients, "SECTION_CHAT", title, body, String.valueOf(sectionId), "SECTION", ghost, data);
     }
 
     /**
@@ -546,7 +550,7 @@ public class NotificationService {
         data.put("senderName", ghost);
         data.put("capsuleEvent", unlocked ? "UNLOCKED" : "DROPPED");
 
-        deliverToUsers(recipients, "SECTION_CHAT", title, body, String.valueOf(sectionId), "SECTION", ghost, data);
+        deliverCommunityChatMessage(recipients, "SECTION_CHAT", title, body, String.valueOf(sectionId), "SECTION", ghost, data);
     }
 
     /**
@@ -754,7 +758,7 @@ public class NotificationService {
         data.put("targetId", String.valueOf(collegeId));
         data.put("senderName", ghost);
 
-        deliverToUsers(recipients, "COLLEGE_CHAT", title, body, String.valueOf(collegeId), "COLLEGE", ghost, data);
+        deliverCommunityChatMessage(recipients, "COLLEGE_CHAT", title, body, String.valueOf(collegeId), "COLLEGE", ghost, data);
     }
 
     @Async
@@ -803,6 +807,125 @@ public class NotificationService {
         }
 
         deliverToUsers(List.of(author), type, title, body, routeTargetId, chatMode, ghost, data);
+    }
+
+    /**
+     * Routes community/all-college chat messages so plain chat messages only send FCM phone push
+     * notifications (keeping the in-app Bell list clean), while @mentions still appear in the Bell.
+     */
+    void deliverCommunityChatMessage(
+            List<User> rawRecipients,
+            String type,
+            String title,
+            String body,
+            String targetId,
+            String chatMode,
+            String senderName,
+            Map<String, String> data) {
+        if (rawRecipients == null || rawRecipients.isEmpty()) {
+            return;
+        }
+        List<User> mentionBellRecipients = new ArrayList<>();
+        List<User> pushOnlyRecipients = new ArrayList<>();
+        Set<Long> seenIds = new HashSet<>();
+        for (User u : rawRecipients) {
+            if (u == null || u.getId() == null || !seenIds.add(u.getId())) {
+                continue;
+            }
+            if (!allowsNotification(u, type, body)) {
+                continue;
+            }
+            if (u.isNotifyMentionsAndReveals() && isUserMentioned(u, body)) {
+                mentionBellRecipients.add(u);
+            } else {
+                pushOnlyRecipients.add(u);
+            }
+        }
+        if (!mentionBellRecipients.isEmpty()) {
+            deliverToUsers(mentionBellRecipients, type, title, body, targetId, chatMode, senderName, data);
+        }
+        if (!pushOnlyRecipients.isEmpty()) {
+            deliverPushOnly(pushOnlyRecipients, type, title, body, targetId, data);
+        }
+    }
+
+    /**
+     * Sends FCM phone push notification only (used for plain chat messages so they do not flood
+     * the in-app Bell Notifications list or Bell unread counter).
+     */
+    public void deliverPushOnly(
+            List<User> rawRecipients,
+            String type,
+            String title,
+            String body,
+            String targetId,
+            Map<String, String> data) {
+        if (rawRecipients == null || rawRecipients.isEmpty()) {
+            return;
+        }
+        Map<Long, User> uniqueRecipients = new LinkedHashMap<>();
+        for (User u : rawRecipients) {
+            if (u != null && u.getId() != null && allowsNotification(u, type, body)) {
+                uniqueRecipients.putIfAbsent(u.getId(), u);
+            }
+        }
+        if (uniqueRecipients.isEmpty()) {
+            return;
+        }
+        String safeTitle = truncate(title, 155);
+        String safeBody = truncate(body, 490);
+        String eventKey = type + ":" + (targetId != null ? targetId : "0") + ":" + System.nanoTime();
+        Map<String, String> fcmData = new HashMap<>(data != null ? data : Collections.emptyMap());
+        fcmData.put("eventKey", eventKey);
+        sendFcmMulticast(uniqueRecipients.values(), safeTitle, safeBody, fcmData, eventKey);
+    }
+
+    public static boolean isUserMentioned(User user, String body) {
+        if (user == null || body == null || body.isBlank()) {
+            return false;
+        }
+        String ghost = user.getGhostName();
+        if (ghost == null || ghost.isBlank()) {
+            return false;
+        }
+        return body.toLowerCase().contains("@" + ghost.trim().toLowerCase());
+    }
+
+    /**
+     * Identifies legacy stored plain chat rows (DM, Ghost DM, Section chat, All-College chat)
+     * so NotificationController excludes them from the in-app Bell list while preserving activity
+     * alerts (likes, comments, reactions, polls, capsules, weird stories, reveals, mentions).
+     */
+    public static boolean isPlainChatMessageNotification(AppNotification n, User viewer) {
+        if (n == null || n.getType() == null) {
+            return false;
+        }
+        String type = n.getType().trim().toUpperCase();
+        String title = n.getTitle() != null ? n.getTitle().trim() : "";
+        String body = n.getBody() != null ? n.getBody() : "";
+
+        if ("DM".equals(type)) {
+            return title.startsWith("\uD83D\uDCAC ") && !title.contains(" reacted ");
+        }
+        if ("GHOST_CHAT".equals(type)) {
+            return title.startsWith("\uD83D\uDC7B Ghost message from ");
+        }
+        if ("SECTION_CHAT".equals(type)) {
+            boolean isActivity = title.contains(" reacted ")
+                    || title.contains(" voted on your poll")
+                    || title.contains("Weird Story")
+                    || title.contains("Time Capsule")
+                    || isUserMentioned(viewer, body);
+            return title.startsWith("#") && !isActivity;
+        }
+        if ("COLLEGE_CHAT".equals(type)) {
+            boolean isActivity = title.contains(" reacted ")
+                    || title.contains(" voted on your poll")
+                    || title.contains("Time Capsule")
+                    || isUserMentioned(viewer, body);
+            return title.startsWith("\uD83D\uDCE2 All College") && !isActivity;
+        }
+        return false;
     }
 
     void deliverToUsers(
@@ -893,8 +1016,8 @@ public class NotificationService {
                 if (user.isNotifySectionMessages()) {
                     return true;
                 }
-                if (user.isNotifyMentionsAndReveals() && user.getGhostName() != null && !user.getGhostName().isBlank() && body != null) {
-                    return body.toLowerCase().contains("@" + user.getGhostName().trim().toLowerCase());
+                if (user.isNotifyMentionsAndReveals() && isUserMentioned(user, body)) {
+                    return true;
                 }
                 return false;
             case "DM":

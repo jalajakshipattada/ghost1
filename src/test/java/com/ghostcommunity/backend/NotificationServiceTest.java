@@ -171,23 +171,17 @@ class NotificationServiceTest {
         notificationService.notifyDirectMessage(101L, 102L, "PhantomFox", "GHOST", "Identity Reveal Request", "REVEAL_REQUEST");
 
         ArgumentCaptor<List<AppNotification>> cap = ArgumentCaptor.forClass(List.class);
-        verify(notificationRepository, times(2)).saveAll(cap.capture());
+        // Plain Ghost chat message must NOT be stored in the Bell table (only REVEAL_REQUEST is stored)
+        verify(notificationRepository, times(1)).saveAll(cap.capture());
 
-        List<List<AppNotification>> allCalls = cap.getAllValues();
-        AppNotification ghostMsg = allCalls.get(0).get(0);
-        assertEquals("GHOST_CHAT", ghostMsg.getType());
-        assertEquals("GHOST", ghostMsg.getChatMode());
-        assertTrue(ghostMsg.getTitle().contains("PhantomFox"));
-        assertFalse(ghostMsg.getTitle().contains("Alice Real"));
-
-        AppNotification revealMsg = allCalls.get(1).get(0);
+        AppNotification revealMsg = cap.getValue().get(0);
         assertEquals("REVEAL_REQUEST", revealMsg.getType());
         assertTrue(revealMsg.getTitle().contains("PhantomFox requested to reveal identity"));
         assertFalse(revealMsg.getTitle().contains("Alice Real"));
 
         notificationService.notifyIdentityRevealDeclined(101L, 102L, "PhantomFox");
         ArgumentCaptor<List<AppNotification>> declineCap = ArgumentCaptor.forClass(List.class);
-        verify(notificationRepository, times(3)).saveAll(declineCap.capture());
+        verify(notificationRepository, times(2)).saveAll(declineCap.capture());
         AppNotification declinedMsg = declineCap.getValue().get(0);
         assertEquals("GHOST_CHAT", declinedMsg.getType());
         assertEquals("GHOST", declinedMsg.getChatMode());
@@ -199,6 +193,7 @@ class NotificationServiceTest {
     @SuppressWarnings("unchecked")
     void notifySectionAndReactions_coverCommunityCollegeDirectAndGhost() {
         when(userRepository.findActiveCollegeRecipients(1L, 101L)).thenReturn(List.of(bob));
+        // Plain section chat without @mention must NOT be stored in the Bell table (FCM push only)
         notificationService.notifySectionChatMessage(1L, 10L, "CSE", 101L, "PhantomFox", "", "IMAGE");
 
         when(userRepository.findById(101L)).thenReturn(Optional.of(alice));
@@ -207,28 +202,80 @@ class NotificationServiceTest {
         notificationService.notifyMessageReaction("GHOST", 101L, 102L, "ShadowOwl", "😂", "Hey", "TEXT", 102L, null);
 
         ArgumentCaptor<List<AppNotification>> cap = ArgumentCaptor.forClass(List.class);
-        verify(notificationRepository, times(4)).saveAll(cap.capture());
+        verify(notificationRepository, times(3)).saveAll(cap.capture());
         List<List<AppNotification>> calls = cap.getAllValues();
 
-        AppNotification secChat = calls.get(0).get(0);
-        assertEquals("SECTION_CHAT", secChat.getType());
-        assertTrue(secChat.getTitle().contains("#CSE"));
-
-        AppNotification commReact = calls.get(1).get(0);
+        AppNotification commReact = calls.get(0).get(0);
         assertEquals("SECTION_CHAT", commReact.getType());
         assertTrue(commReact.getTitle().contains("ShadowOwl reacted ❤️ to your video"));
         assertEquals("Tap to view your video", commReact.getBody());
 
-        AppNotification directReact = calls.get(2).get(0);
+        AppNotification directReact = calls.get(1).get(0);
         assertEquals("DM", directReact.getType());
         assertTrue(directReact.getTitle().contains("Bob Real reacted 🔥 to your photo"));
         assertEquals("Tap to view your photo", directReact.getBody());
 
-        AppNotification ghostReact = calls.get(3).get(0);
+        AppNotification ghostReact = calls.get(2).get(0);
         assertEquals("GHOST_CHAT", ghostReact.getType());
         assertTrue(ghostReact.getTitle().contains("ShadowOwl reacted 😂 to your message"));
         assertEquals("Hey", ghostReact.getBody());
         assertFalse(ghostReact.getTitle().contains("Bob Real"));
+    }
+
+    @Test
+    void bellExcludesPlainChatsButKeepsActivityAndMentions() {
+        UserDetailsImpl details = new UserDetailsImpl(101L, "alice@test.edu", "pwd", UserStatus.ACTIVE, 1L, List.of());
+        when(authentication.getPrincipal()).thenReturn(details);
+        when(userRepository.findById(101L)).thenReturn(Optional.of(alice));
+
+        AppNotification plainDm = AppNotification.builder()
+                .id(10L).recipient(alice).type("DM")
+                .title("\uD83D\uDCAC Ananth Naik").body("ninge holiday ala ivatty").isRead(false).createdAt(LocalDateTime.now()).build();
+        AppNotification plainGhost = AppNotification.builder()
+                .id(11L).recipient(alice).type("GHOST_CHAT")
+                .title("\uD83D\uDC7B Ghost message from ShadowOwl").body("secret").isRead(false).createdAt(LocalDateTime.now()).build();
+        AppNotification plainSection = AppNotification.builder()
+                .id(12L).recipient(alice).type("SECTION_CHAT")
+                .title("#CSD-2022-A • ShadowOwl").body("hello everyone").isRead(false).createdAt(LocalDateTime.now()).build();
+        AppNotification mentionSection = AppNotification.builder()
+                .id(13L).recipient(alice).type("SECTION_CHAT")
+                .title("#CSD-2022-A • ShadowOwl").body("Hey @PhantomFox check this").isRead(false).createdAt(LocalDateTime.now()).build();
+        AppNotification reactionDm = AppNotification.builder()
+                .id(14L).recipient(alice).type("DM")
+                .title("\uD83D\uDCAC Bob Real reacted ❤️ to your message").body("Hey").isRead(false).createdAt(LocalDateTime.now()).build();
+        AppNotification postLike = AppNotification.builder()
+                .id(15L).recipient(alice).type("LIKE")
+                .title("Ananth Naik liked your post").body("welocme").isRead(false).createdAt(LocalDateTime.now()).build();
+
+        when(notificationRepository.findByRecipientIdOrderByCreatedAtDesc(eq(101L), any(PageRequest.class)))
+                .thenReturn(List.of(plainDm, plainGhost, plainSection, mentionSection, reactionDm, postLike));
+
+        ResponseEntity<?> listResp = notificationController.getMyNotifications(50);
+        assertEquals(HttpStatus.OK, listResp.getStatusCode());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) listResp.getBody();
+        assertNotNull(body);
+        assertEquals(3L, body.get("unreadCount"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) body.get("notifications");
+        assertEquals(3, rows.size());
+        assertEquals(13L, rows.get(0).get("id"));
+        assertEquals(14L, rows.get(1).get("id"));
+        assertEquals(15L, rows.get(2).get("id"));
+
+        ResponseEntity<?> unreadResp = notificationController.getUnreadCount();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> unreadBody = (Map<String, Object>) unreadResp.getBody();
+        assertEquals(3L, unreadBody.get("unreadCount"));
+
+        // Plain All-College and Direct chat sends do not write to Bell, while FCM preference routing still allows push
+        NotificationService spySvc = spy(notificationService);
+        when(userRepository.findActiveCollegeRecipients(1L, 102L)).thenReturn(List.of(alice));
+        when(userRepository.findById(101L)).thenReturn(Optional.of(alice));
+        spySvc.notifyDirectMessage(102L, 101L, "Bob Real", "DIRECT", "Hi Alice", "TEXT");
+        spySvc.notifyAllCollegeChatMessage(1L, 102L, "ShadowOwl", "ECE", "All college hello", "TEXT");
+        verify(spySvc, times(2)).deliverPushOnly(anyList(), anyString(), anyString(), anyString(), anyString(), anyMap());
+        verify(notificationRepository, never()).saveAll(any());
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.ghostcommunity.backend.model.User;
 import com.ghostcommunity.backend.repository.AppNotificationRepository;
 import com.ghostcommunity.backend.repository.UserRepository;
 import com.ghostcommunity.backend.security.UserDetailsImpl;
+import com.ghostcommunity.backend.service.NotificationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.ResponseEntity;
@@ -57,23 +58,33 @@ public class NotificationController {
     public ResponseEntity<?> getMyNotifications(@RequestParam(defaultValue = "50") int limit) {
         User user = getCurrentUser();
         int safeLimit = Math.max(1, Math.min(limit, 100));
-        List<AppNotification> items = notificationRepository
-                .findByRecipientIdOrderByCreatedAtDesc(user.getId(), PageRequest.of(0, safeLimit));
-        long unreadCount = notificationRepository.countByRecipientIdAndIsReadFalse(user.getId());
+        int fetchWindow = Math.min(Math.max(safeLimit * 4, 200), 500);
+        List<AppNotification> rawItems = notificationRepository
+                .findByRecipientIdOrderByCreatedAtDesc(user.getId(), PageRequest.of(0, fetchWindow));
+        List<AppNotification> activityItems = (rawItems == null ? List.<AppNotification>of() : rawItems)
+                .stream()
+                .filter(n -> !NotificationService.isPlainChatMessageNotification(n, user))
+                .toList();
+        boolean hadFilteredChatSpam = rawItems != null && activityItems.size() < rawItems.size();
+        long unreadCount = hadFilteredChatSpam
+                ? activityItems.stream().filter(n -> !n.isRead()).count()
+                : notificationRepository.countByRecipientIdAndIsReadFalse(user.getId());
 
-        List<Map<String, Object>> payload = items.stream().map(n -> {
-            Map<String, Object> row = new HashMap<>();
-            row.put("id", n.getId());
-            row.put("type", n.getType());
-            row.put("title", n.getTitle());
-            row.put("body", n.getBody());
-            row.put("targetId", n.getTargetId());
-            row.put("chatMode", n.getChatMode());
-            row.put("senderName", n.getSenderName());
-            row.put("isRead", n.isRead());
-            row.put("createdAt", n.getCreatedAt());
-            return row;
-        }).toList();
+        List<Map<String, Object>> payload = activityItems.stream()
+                .limit(safeLimit)
+                .map(n -> {
+                    Map<String, Object> row = new HashMap<>();
+                    row.put("id", n.getId());
+                    row.put("type", n.getType());
+                    row.put("title", n.getTitle());
+                    row.put("body", n.getBody());
+                    row.put("targetId", n.getTargetId());
+                    row.put("chatMode", n.getChatMode());
+                    row.put("senderName", n.getSenderName());
+                    row.put("isRead", n.isRead());
+                    row.put("createdAt", n.getCreatedAt());
+                    return row;
+                }).toList();
 
         return ResponseEntity.ok(Map.of(
                 "unreadCount", unreadCount,
@@ -84,8 +95,7 @@ public class NotificationController {
     @GetMapping("/unread-count")
     public ResponseEntity<?> getUnreadCount() {
         User user = getCurrentUser();
-        long unreadCount = notificationRepository.countByRecipientIdAndIsReadFalse(user.getId());
-        return ResponseEntity.ok(Map.of("unreadCount", unreadCount));
+        return ResponseEntity.ok(Map.of("unreadCount", resolveBellUnreadCount(user)));
     }
 
     @PostMapping("/read-all")
@@ -99,8 +109,24 @@ public class NotificationController {
     public ResponseEntity<?> markOneRead(@PathVariable Long notificationId) {
         User user = getCurrentUser();
         notificationRepository.markOneAsRead(notificationId, user.getId());
-        long unreadCount = notificationRepository.countByRecipientIdAndIsReadFalse(user.getId());
-        return ResponseEntity.ok(Map.of("status", "ok", "unreadCount", unreadCount));
+        return ResponseEntity.ok(Map.of("status", "ok", "unreadCount", resolveBellUnreadCount(user)));
+    }
+
+    private long resolveBellUnreadCount(User user) {
+        List<AppNotification> recent = notificationRepository
+                .findByRecipientIdOrderByCreatedAtDesc(user.getId(), PageRequest.of(0, 200));
+        if (recent != null && !recent.isEmpty()) {
+            long nonChatTotal = recent.stream()
+                    .filter(n -> !NotificationService.isPlainChatMessageNotification(n, user))
+                    .count();
+            if (nonChatTotal < recent.size()) {
+                return recent.stream()
+                        .filter(n -> !NotificationService.isPlainChatMessageNotification(n, user))
+                        .filter(n -> !n.isRead())
+                        .count();
+            }
+        }
+        return notificationRepository.countByRecipientIdAndIsReadFalse(user.getId());
     }
 
     @GetMapping("/preferences")

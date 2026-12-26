@@ -29,10 +29,11 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry config) {
-        // The clients will subscribe to URLs starting with /topic (e.g. /topic/section/1)
-        config.enableSimpleBroker("/topic");
+        // Public broadcasts under /topic and per-user isolated queues under /queue
+        config.enableSimpleBroker("/topic", "/queue");
         // The clients will send messages to URLs starting with /app
         config.setApplicationDestinationPrefixes("/app");
+        config.setUserDestinationPrefix("/user");
     }
 
     @Override

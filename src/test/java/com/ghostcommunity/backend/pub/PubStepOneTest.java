@@ -183,13 +183,16 @@ class PubStepOneTest {
     void testGhostNameOnlyNeverLeaksRealNameOrEmail() {
         PubRoomEngine engine = new PubRoomEngine(avatarRepository, messagingTemplate, fixedClockAt(13, 1));
         User u1 = student(77L, collegeA, "Secret Real Person", "MidnightFox");
+        u1.setGender("FEMALE");
         User u2 = student(88L, collegeA, "Hidden Name", "   "); // Missing ghostName -> safe fallback
 
         PubJoinResultDto res1 = engine.tryJoin(u1);
         PubJoinResultDto res2 = engine.tryJoin(u2);
 
         assertEquals("MidnightFox", res1.getMyGhostName());
+        assertEquals("FEMALE", res1.getMyGender());
         assertEquals("Ghost#1088", res2.getMyGhostName());
+        assertEquals("MALE", res2.getMyGender());
 
         for (PubPlayerSummaryDto p : res2.getPlayers()) {
             assertNotEquals("Secret Real Person", p.getGhostName());
@@ -253,8 +256,8 @@ class PubStepOneTest {
                     if (snap.getPlayers().size() != 1) return false;
                     PubPlayerSummaryDto p = snap.getPlayers().get(0);
                     return "CyberFox".equals(p.getGhostName())
-                            && p.getX() == 17.5
-                            && p.getZ() == -11.5
+                            && p.getX() == 11.8
+                            && p.getZ() == -8.2
                             && "idle".equals(p.getAnimState());
                 })
         );

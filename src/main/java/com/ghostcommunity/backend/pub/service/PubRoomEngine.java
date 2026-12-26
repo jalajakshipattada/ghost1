@@ -41,11 +41,12 @@ public class PubRoomEngine {
     private static final Set<String> ALLOWED_ACCESSORY = Set.of("none", "headphones", "glasses", "chain");
     private static final Set<String> ALLOWED_ANIMS = Set.of("idle", "walk", "wave", "sit", "kneel_rose", "dance_1", "dance_2", "dance_3");
     private static final Set<String> ALLOWED_DRINKS = Set.of("none", "espresso", "mojito", "cyber_berry", "ghost_fizz");
-    private static final double[][] TABLE_CENTERS = {{5.0, 2.0}, {-4.8, 2.4}};
+    // 4 x 5-seat Round Tables (20 total seats) inside cozy compact hall
+    private static final double[][] TABLE_CENTERS = {{5.0, 2.0}, {-4.8, 2.4}, {0.2, -2.6}, {0.2, 3.6}};
     private static final double SEAT_RADIUS = 1.48;
     private static final double STAND_RADIUS = 2.08;
-    private static final double BAR_X = -8.5;
-    private static final double BAR_Z = -4.5;
+    private static final double BAR_X = -7.0;
+    private static final double BAR_Z = -4.2;
     private static final long ROSE_GLOBAL_COOLDOWN_MS = 15_000L;
     private static final long ROSE_TARGET_COOLDOWN_MS = 60_000L;
     private static final long CELEBRATE_COOLDOWN_MS = 10_000L;
@@ -79,6 +80,13 @@ public class PubRoomEngine {
         this(avatarRepository, messagingTemplate, pubClock, new ProximityClusterService(), null);
     }
 
+    public static String resolveGenderOnly(User user) {
+        if (user == null || user.getGender() == null) {
+            return "MALE";
+        }
+        return "FEMALE".equalsIgnoreCase(user.getGender().trim()) ? "FEMALE" : "MALE";
+    }
+
     public static String resolveGhostNameOnly(User user) {
         if (user == null) {
             return "Ghost";
@@ -105,6 +113,7 @@ public class PubRoomEngine {
         PubRoomState room = getOrCreateRoom(collegeId);
         PubAvatarDto avatarDto = getOrCreateAvatarDto(user.getId());
         String ghostName = resolveGhostNameOnly(user);
+        String gender = resolveGenderOnly(user);
 
         PubStatusDto broadcastStatus = null;
         PubJoinResultDto result;
@@ -121,6 +130,7 @@ public class PubRoomEngine {
                         .reason("CLOSED")
                         .message("Ghost Pub opens for 15 minutes every hour. Next open in " + formatDuration(timing.secondsUntilNextOpen) + ".")
                         .myGhostName(ghostName)
+                        .myGender(gender)
                         .myAvatar(avatarDto)
                         .status(status)
                         .players(List.of())
@@ -135,6 +145,7 @@ public class PubRoomEngine {
                         .reason("FULL")
                         .message("Pub is Full (20/20)! If a spot opens or next hour begins in " + formatDuration(timing.secondsUntilNextOpen) + ", tap Notify Me.")
                         .myGhostName(ghostName)
+                        .myGender(gender)
                         .myAvatar(avatarDto)
                         .status(status)
                         .players(List.of())
@@ -143,14 +154,15 @@ public class PubRoomEngine {
 
             if (!alreadyInside) {
                 int slotIdx = room.players.size();
-                // Spread spawn around bar lounge entrance so 20 avatars never stack on one spot
-                double spawnX = ((slotIdx % 5) - 2) * 0.95;
-                double spawnZ = 3.2 + (slotIdx / 5) * 0.85;
+                // Spread spawn around center lounge so 20 avatars never stack on one spot
+                double spawnX = ((slotIdx % 5) - 2) * 0.85;
+                double spawnZ = 0.8 + (slotIdx / 5) * 0.75;
                 PubPlayerState player = new PubPlayerState(
                         user.getId(),
                         user.getEmail(),
                         "p_" + user.getId(),
                         ghostName,
+                        gender,
                         avatarDto,
                         spawnX,
                         spawnZ,
@@ -163,10 +175,11 @@ public class PubRoomEngine {
                 room.players.put(user.getId(), player);
                 room.dirty = true;
             } else {
-                // Refresh ghostName/avatar on seamless reconnect without consuming an extra slot
+                // Refresh ghostName/gender/avatar on seamless reconnect without consuming an extra slot
                 PubPlayerState existing = room.players.get(user.getId());
                 existing.principalUsername = user.getEmail();
                 existing.ghostName = ghostName;
+                existing.gender = gender;
                 existing.avatar = avatarDto;
                 existing.blockedIds = loadBlockedSet(user.getId());
             }
@@ -182,6 +195,7 @@ public class PubRoomEngine {
                     .message("Welcome to Ghost Pub!")
                     .myPlayerKey("p_" + user.getId())
                     .myGhostName(ghostName)
+                    .myGender(gender)
                     .myAvatar(avatarDto)
                     .status(broadcastStatus)
                     .players(roster)
@@ -261,9 +275,9 @@ public class PubRoomEngine {
                 // Seated avatars cannot walk away until standing up cleanly
                 return;
             }
-            // Clamp strictly inside spacious horizontal pub perimeter & quantize to 2 decimals
-            double cx = Math.max(-17.5, Math.min(17.5, move.getX()));
-            double cz = Math.max(-11.5, Math.min(11.5, move.getZ()));
+            // Clamp strictly inside cozy horizontal pub perimeter (24m x 17m) & quantize to 2 decimals
+            double cx = Math.max(-11.8, Math.min(11.8, move.getX()));
+            double cz = Math.max(-8.2, Math.min(8.2, move.getZ()));
             player.x = Math.round(cx * 100.0) / 100.0;
             player.z = Math.round(cz * 100.0) / 100.0;
             player.yaw = Math.round(move.getYaw() * 100.0) / 100.0;
@@ -965,7 +979,7 @@ public class PubRoomEngine {
         // long secNextOpen = Math.max(0L, Duration.between(now, nextHourOpen).getSeconds());
         // boolean isLastCall = isOpen && now.getMinute() >= PubScheduleConfig.LAST_CALL_MINUTE;
         boolean isOpen = true;
-        long secClose = 3600L;
+        long secClose = 900L;
         long secNextOpen = 60L;
         boolean isLastCall = false;
 
@@ -1071,6 +1085,7 @@ public class PubRoomEngine {
         String principalUsername;
         final String playerKey;
         String ghostName;
+        String gender;
         PubAvatarDto avatar;
         double x;
         double z;
@@ -1089,12 +1104,13 @@ public class PubRoomEngine {
         final Map<Long, Long> roseTargetCooldowns = new HashMap<>();
         long lastCelebrateMs = 0L;
 
-        PubPlayerState(Long userId, String principalUsername, String playerKey, String ghostName, PubAvatarDto avatar,
-                       double x, double z, double yaw, String animState, Integer seatId, String heldDrink) {
+        PubPlayerState(Long userId, String principalUsername, String playerKey, String ghostName, String gender,
+                       PubAvatarDto avatar, double x, double z, double yaw, String animState, Integer seatId, String heldDrink) {
             this.userId = userId;
             this.principalUsername = principalUsername;
             this.playerKey = playerKey;
             this.ghostName = ghostName;
+            this.gender = gender;
             this.avatar = avatar;
             this.x = x;
             this.z = z;
@@ -1119,6 +1135,7 @@ public class PubRoomEngine {
             return PubPlayerSummaryDto.builder()
                     .playerKey(playerKey)
                     .ghostName(ghostName)
+                    .gender(gender)
                     .avatar(avatar)
                     .x(x)
                     .z(z)

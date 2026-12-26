@@ -64,6 +64,7 @@ public final class PubPayloads {
     public static class PubPlayerSummaryDto {
         private String playerKey; // Opaque room key (never exposes raw DB email/realName)
         private String ghostName;
+        private String gender; // MALE or FEMALE avatar selection hint (no realName/email)
         private PubAvatarDto avatar;
         private double x;
         private double z;
@@ -83,6 +84,7 @@ public final class PubPayloads {
         private String message;
         private String myPlayerKey;
         private String myGhostName;
+        private String myGender;
         private PubAvatarDto myAvatar;
         private PubStatusDto status;
         private List<PubPlayerSummaryDto> players;

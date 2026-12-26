@@ -257,8 +257,8 @@ class PubStepOneTest {
                     if (snap.getPlayers().size() != 1) return false;
                     PubPlayerSummaryDto p = snap.getPlayers().get(0);
                     return "CyberFox".equals(p.getGhostName())
-                            && p.getX() == 10.8
-                            && p.getZ() == -9.6
+                            && p.getX() == 17.5
+                            && p.getZ() == -11.5
                             && "idle".equals(p.getAnimState());
                 })
         );

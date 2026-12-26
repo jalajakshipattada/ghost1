@@ -44,8 +44,8 @@ public class PubRoomEngine {
     private static final double[][] TABLE_CENTERS = {{5.0, 2.0}, {-4.8, 2.4}};
     private static final double SEAT_RADIUS = 1.48;
     private static final double STAND_RADIUS = 2.08;
-    private static final double BAR_X = -7.0;
-    private static final double BAR_Z = -5.6;
+    private static final double BAR_X = -8.5;
+    private static final double BAR_Z = -4.5;
     private static final long ROSE_GLOBAL_COOLDOWN_MS = 15_000L;
     private static final long ROSE_TARGET_COOLDOWN_MS = 60_000L;
     private static final long CELEBRATE_COOLDOWN_MS = 10_000L;
@@ -261,9 +261,9 @@ public class PubRoomEngine {
                 // Seated avatars cannot walk away until standing up cleanly
                 return;
             }
-            // Clamp strictly inside pub walkable perimeter & quantize to 2 decimals
-            double cx = Math.max(-10.8, Math.min(10.8, move.getX()));
-            double cz = Math.max(-9.6, Math.min(9.6, move.getZ()));
+            // Clamp strictly inside spacious horizontal pub perimeter & quantize to 2 decimals
+            double cx = Math.max(-17.5, Math.min(17.5, move.getX()));
+            double cz = Math.max(-11.5, Math.min(11.5, move.getZ()));
             player.x = Math.round(cx * 100.0) / 100.0;
             player.z = Math.round(cz * 100.0) / 100.0;
             player.yaw = Math.round(move.getYaw() * 100.0) / 100.0;
